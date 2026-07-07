@@ -196,7 +196,42 @@ CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
 
 ---
 
-## 8. Tartışma ve Sınırlamalar
+## 8. Dağıtım (Deployment)
+
+VeriKalkanı bağımsız olarak "host edilen" bir uygulama değil, bir **ağ aracısıdır**;
+uygulama ile veritabanının arasına yerleştirilir. Uygulamada gereken tek değişiklik,
+veritabanı **bağlantı adresinin proxy'ye çevrilmesidir** — kaynak kodda değişiklik
+gerekmez. Dolayısıyla "nerede çalışır" sorusunun yanıtı, akıştaki konumudur.
+
+**Geliştirme / demo ortamı (bu çalışma):** Tek makinede — veritabanları Docker
+container'ında, proxy host'ta doğrudan; tümü `127.0.0.1` üzerinden. Sunum için bu
+yeterlidir; harici sunucu/bulut gerekmez.
+
+**Üretim yerleşim senaryoları:**
+
+| Senaryo | Proxy'nin konumu | Özellik |
+|---|---|---|
+| **Sidecar (önerilen)** | Uygulama sunucusuyla aynı makinede | Uygulama `localhost`'a bağlanır; proxy uzak DB'ye gider. Sıfıra yakın ek gecikme, yatay ölçeklenir. |
+| **Kubernetes sidecar** | Aynı pod'da ikinci container | Uygulama container'ı `localhost` üzerinden konuşur; her pod kendi proxy'sini taşır. |
+| **Ayrı proxy/gateway** | Uygulamalar ile DB arasında kendi sunucusu | Tüm DB trafiği tek noktadan (DB firewall gibi); merkezi yönetim, ama tek nokta. |
+| **DB önünde** | Veritabanı sunucusuyla aynı makinede | DB'ye gelen her bağlantı proxy'den geçer. |
+
+```
+[Uygulama Sunucusu]                         [Veritabanı Sunucusu]
+   uygulama → proxy(:6432) ──── ağ ────────→  PostgreSQL(:5432)
+              ▲ sidecar (aynı makine)
+```
+
+**Neden sidecar tercih edilir:** (i) proxy ile uygulama aynı makinede olduğundan
+ağ gecikmesi eklenmez; (ii) her uygulama örneği kendi proxy'sini taşıdığından
+merkezi bir darboğaz/tek-nokta oluşmaz ve uygulama ile birlikte yatay ölçeklenir;
+(iii) rol-tabanlı maskeleme (`VK_ROLE`) her uygulama/servis için ayrı politika
+tanımlamayı kolaylaştırır. Fail-open tasarımı, proxy katmanının uygulama
+kullanılabilirliğini düşürmemesini sağlar.
+
+---
+
+## 9. Tartışma ve Sınırlamalar
 
 - **TLS:** TLS-terminating mod uygulanmıştır (`VK_TLS`); üretim için dosyadan PEM
   sertifika/anahtar yüklenir (`VK_TLS_CERT`/`VK_TLS_KEY`, üretim aracı `cmd/gencert`).
@@ -223,7 +258,7 @@ CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
 
 ---
 
-## 9. Sonuç ve Gelecek Çalışmalar
+## 10. Sonuç ve Gelecek Çalışmalar
 
 Şeffaf, protokolden bağımsız bir PII maskeleme proxy'si başarıyla gerçeklenmiş;
 PostgreSQL ve MySQL üzerinde uçtan uca doğrulanmıştır. Go/Rust karşılaştırması,

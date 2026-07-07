@@ -166,7 +166,7 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] Mimari dokümanı + Go vs Rust analizi (`docs/RAPOR.md` — akademik rapor taslağı).
 - [x] Canlı demo scripti (`scripts/demo.ps1`).
 - [x] Protokol notları (`docs/protocol-notes.md`), benchmark raporu (`benchmarks/results.md`).
-- [x] Sunum slaytları (`docs/sunum.html` — tarayıcıda gezilen 12 slayt).
+- [x] Sunum slaytları (`docs/sunum.html` — tarayıcıda gezilen 13 slayt; dağıtım slaytı dahil).
 - 📦 **Çıktı:** ✅ Rapor taslağı + slaytlar + çalışan demo + benchmark.
 
 ---

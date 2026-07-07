@@ -160,6 +160,19 @@ PROXY  :   tc_kimlik=100******46  credit_card=************1111  email=a****@exam
   </section>
 
   <section class="slide">
+    <h2>Nerede Çalışır? (Dağıtım)</h2>
+    <p>Bir <b>ağ aracısı</b> — uygulama ile veritabanının arasına konur. Uygulama sadece bağlantı adresini proxy'ye çevirir; kaynak kod değişmez.</p>
+    <div class="mono flow">[Uygulama Sunucusu]                  [Veritabanı]
+   app ─▶ proxy(:6432) ──ağ──▶ PostgreSQL(:5432)
+          ▲ sidecar (aynı makine)</div>
+    <div class="grid">
+      <div class="card"><div class="k">Bu proje / demo</div><p class="mut">Tek makine: DB Docker'da, proxy host'ta, hepsi localhost.</p></div>
+      <div class="card"><div class="k">Üretim — önerilen</div><p class="mut">Sidecar: uygulamanın yanında → sıfıra yakın ek gecikme, yatay ölçeklenir.</p></div>
+      <div class="card"><div class="k">Diğer seçenekler</div><p class="mut">Kubernetes sidecar · ayrı gateway sunucusu · DB önünde.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
     <h2>Sonuç ve Katkılar</h2>
     <ul>
       <li>✅ Çalışan, şeffaf, protokolden bağımsız PII maskeleme proxy'si (3 protokol, 1 motor).</li>
