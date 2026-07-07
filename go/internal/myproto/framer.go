@@ -1,0 +1,238 @@
+// Package myproto — MySQL wire protocol (Server -> Client) paket çerçeveleyici,
+// result-set durum makinesi ve MASKELEYİCİSİ.
+//
+// PostgreSQL'den farkı: MySQL mesajları kendini tanımlamaz; sonuç setinin nerede
+// başlayıp bittiğini bir DURUM MAKİNESİ ile takip etmek gerekir. Bu adaptör aynı
+// DB-agnostic PII motorunu kullanır — eklenti mimarisinin kanıtı.
+//
+// MySQL paket formatı:
+//
+//	| uzunluk (3 byte, LITTLE-endian) | sıra no (1 byte) | gövde (uzunluk byte) |
+//
+// Text-protocol sonuç seti (COM_QUERY yanıtı):
+//
+//	[kolon sayısı paketi] [N kolon tanımı] [EOF?] [satırlar...] [EOF/OK]
+//
+// Değerler length-encoded string'dir; NULL = 0xFB.
+package myproto
+
+import "io"
+
+// MaskFunc verilen kolon+değer için maskeli değeri döndürür (aynı byte uzunluğu).
+type MaskFunc func(column, value string) (string, bool)
+
+type phase int
+
+const (
+	phaseAuth       phase = iota // handshake/auth — aynen geç
+	phaseIdle                    // komut fazı, yanıtlar arası
+	phaseColumnDefs              // kolon tanımları okunuyor
+	phaseRows                    // sonuç satırları okunuyor
+)
+
+// Processor bir bağlantının Server->Client yönünü işler: paketleri çerçeveler,
+// sonuç satırlarını maskeler, byte'ları Out'a yazar. Anlamadığına dokunmaz (fail-open).
+type Processor struct {
+	buf []byte
+
+	Out   io.Writer
+	Mask  MaskFunc
+	OnRow func(cols []string, vals []string, masked bool)
+
+	ph            phase
+	colsRemaining int
+	cols          []string
+}
+
+func (p *Processor) Feed(chunk []byte) error {
+	p.buf = append(p.buf, chunk...)
+	for {
+		if len(p.buf) < 4 { // 3 (uzunluk) + 1 (sıra no) başlık
+			return nil
+		}
+		plen := int(p.buf[0]) | int(p.buf[1])<<8 | int(p.buf[2])<<16
+		total := 4 + plen
+		if plen > 64<<20 { // anlamsız -> fail-open
+			err := p.write(p.buf)
+			p.buf = nil
+			return err
+		}
+		if len(p.buf) < total {
+			return nil // kısmi paket
+		}
+		pkt := p.buf[:total]
+		p.process(pkt)
+		if err := p.write(pkt); err != nil {
+			return err
+		}
+		p.buf = p.buf[total:]
+	}
+}
+
+func (p *Processor) Flush() error {
+	if len(p.buf) == 0 {
+		return nil
+	}
+	err := p.write(p.buf)
+	p.buf = nil
+	return err
+}
+
+func (p *Processor) write(b []byte) error {
+	if p.Out == nil || len(b) == 0 {
+		return nil
+	}
+	_, err := p.Out.Write(b)
+	return err
+}
+
+func (p *Processor) process(pkt []byte) {
+	body := pkt[4:]
+	if len(body) == 0 {
+		return
+	}
+	b0 := body[0]
+
+	switch p.ph {
+	case phaseAuth:
+		// Greeting (0x0a) beklenir; auth OK(0x00)/ERR(0xff) -> komut fazı.
+		if b0 == 0x00 || b0 == 0xff {
+			p.ph = phaseIdle
+		}
+
+	case phaseIdle:
+		// Yanıt başlangıcı. OK/LOCAL-INFILE/EOF/ERR -> tek paket, Idle kal.
+		// Aksi halde lenenc kolon sayısı -> sonuç seti başlıyor.
+		switch b0 {
+		case 0x00, 0xfb, 0xfe, 0xff:
+			// tek paketlik yanıt
+		default:
+			if cnt, _, ok := readLenenc(body); ok && cnt > 0 && cnt < 4096 {
+				p.colsRemaining = int(cnt)
+				p.cols = p.cols[:0]
+				p.ph = phaseColumnDefs
+			}
+		}
+
+	case phaseColumnDefs:
+		name, _ := parseColumnName(body)
+		p.cols = append(p.cols, name)
+		p.colsRemaining--
+		if p.colsRemaining <= 0 {
+			p.ph = phaseRows
+		}
+
+	case phaseRows:
+		// deprecate_eof modunda sonuç seti 0xFE (uzunluk<9) OK/EOF ile biter.
+		// Satırın ilk byte'ı 0xFE olamaz (lenenc olarak 8-byte demek olurdu),
+		// yani 0xFE (kısa) = bitiş. ERR(0xff) de bitirir.
+		if (b0 == 0xfe && len(body) < 9) || b0 == 0xff {
+			p.ph = phaseIdle
+		} else {
+			p.maskRow(body)
+		}
+	}
+}
+
+// maskRow text-protocol bir satırdaki length-encoded değerleri YERİNDE maskeler.
+func (p *Processor) maskRow(body []byte) {
+	off := 0
+	vals := make([]string, 0, len(p.cols))
+	anyMasked := false
+
+	for i := 0; off < len(body); i++ {
+		if body[off] == 0xfb { // NULL
+			vals = append(vals, "NULL")
+			off++
+			continue
+		}
+		n, hdr, ok := readLenenc(body[off:])
+		if !ok {
+			return
+		}
+		vstart := off + hdr
+		vend := vstart + int(n)
+		if vend > len(body) {
+			return
+		}
+		cell := body[vstart:vend] // paket içindeki değer byte'ları
+		col := ""
+		if i < len(p.cols) {
+			col = p.cols[i]
+		}
+		if p.Mask != nil {
+			if masked, ok := p.Mask(col, string(cell)); ok && len(masked) == len(cell) {
+				copy(cell, masked) // yerinde, aynı uzunluk
+				anyMasked = true
+			}
+		}
+		vals = append(vals, string(cell))
+		off = vend
+	}
+
+	if p.OnRow != nil {
+		p.OnRow(p.cols, vals, anyMasked)
+	}
+}
+
+// parseColumnName kolon tanımı paketinden kolon adını çıkarır.
+// Alanlar (lenenc string): catalog, schema, table, org_table, NAME, org_name, ...
+func parseColumnName(body []byte) (string, bool) {
+	off := 0
+	for i := 0; i < 4; i++ { // catalog, schema, table, org_table atla
+		n, hdr, ok := readLenenc(body[off:])
+		if !ok {
+			return "", false
+		}
+		off += hdr + int(n)
+		if off > len(body) {
+			return "", false
+		}
+	}
+	n, hdr, ok := readLenenc(body[off:]) // name
+	if !ok {
+		return "", false
+	}
+	s := off + hdr
+	e := s + int(n)
+	if e > len(body) {
+		return "", false
+	}
+	return string(body[s:e]), true
+}
+
+// readLenenc bir length-encoded integer okur. Döner: (değer, başlık byte sayısı, ok).
+//
+//	0x00..0xFA -> değerin kendisi (1 byte)
+//	0xFC       -> sonraki 2 byte (LE)
+//	0xFD       -> sonraki 3 byte (LE)
+//	0xFE       -> sonraki 8 byte (LE)
+//	0xFB       -> NULL (burada geçersiz; çağıran ayrıca ele alır)
+func readLenenc(b []byte) (uint64, int, bool) {
+	if len(b) == 0 {
+		return 0, 0, false
+	}
+	switch b[0] {
+	case 0xfb:
+		return 0, 0, false
+	case 0xfc:
+		if len(b) < 3 {
+			return 0, 0, false
+		}
+		return uint64(b[1]) | uint64(b[2])<<8, 3, true
+	case 0xfd:
+		if len(b) < 4 {
+			return 0, 0, false
+		}
+		return uint64(b[1]) | uint64(b[2])<<8 | uint64(b[3])<<16, 4, true
+	case 0xfe:
+		if len(b) < 9 {
+			return 0, 0, false
+		}
+		v := uint64(b[1]) | uint64(b[2])<<8 | uint64(b[3])<<16 | uint64(b[4])<<24 |
+			uint64(b[5])<<32 | uint64(b[6])<<40 | uint64(b[7])<<48 | uint64(b[8])<<56
+		return v, 9, true
+	default:
+		return uint64(b[0]), 1, true
+	}
+}

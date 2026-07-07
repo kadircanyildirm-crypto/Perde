@@ -16,8 +16,11 @@ services:
     command: ["postgres", "-c", "ssl=off"]
 
   mysql:
-    image: mysql:8
+    image: mysql:8.0
     container_name: verikalkani-mysql
+    # MVP şifresiz (non-TLS) çalışır; native_password ile temiz auth (caching_sha2
+    # RSA/TLS gerektirebiliyor). Proxy'nin maskeleme odağı sonuç setleridir.
+    command: ["--default-authentication-plugin=mysql_native_password"]
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: demo

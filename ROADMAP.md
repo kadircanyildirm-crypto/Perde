@@ -65,10 +65,10 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] Birim testleri geçiyor (10/10).
 
 ### 🚀 Tam Sürüm — Hedeflenen
-- [ ] **Go** implementasyonu tamamlanmış (PostgreSQL + MySQL adaptörleri).
-- [ ] **Rust** veri düzlemi implementasyonu tamamlanmış (PostgreSQL).
-- [ ] **Go vs Rust benchmark raporu** (latency, throughput, bellek).
-- [ ] Konfig dosyası ile maskeleme kuralları yönetilebiliyor.
+- [x] **Go** implementasyonu tamamlanmış (PostgreSQL + MySQL adaptörleri).
+- [x] **Rust** veri düzlemi implementasyonu tamamlanmış (PostgreSQL).
+- [x] **Go vs Rust benchmark raporu** (latency, throughput).
+- [ ] Konfig dosyası ile maskeleme kuralları yönetilebiliyor (Sağlamlaştırma fazı).
 
 ### 🌟 Stretch — Zaman kalırsa
 - [ ] TLS-terminating mod · Extended/binary protocol · 3. adaptör PoC · Web izleme paneli.
@@ -132,10 +132,14 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **Uçtan uca test:** istemci `tc_kimlik=100******46`, `credit_card=************1111` aldı; `db→client` byte sayısı değişmedi (1174 B).
 - 📦 **Çıktı:** ✅ Çalışan PostgreSQL PII maskeleme proxy'si = **MVP TAMAM.**
 
-### FAZ 5 — Go Tam Ürün + MySQL Adaptörü · Hafta 10–12
-- [ ] Go'da: transparan proxy + PostgreSQL adaptörü + çekirdek motor.
-- [ ] Go'da MySQL adaptörü (eklenti mimarisini kanıtlar).
-- 📦 **Çıktı:** Go tarafı tam ürün (2 DB, 1 motor).
+### FAZ 5 — Go Tam Ürün + MySQL Adaptörü · Hafta 10–12 · ✅
+- [x] Go'da: transparan proxy + PostgreSQL adaptörü + çekirdek motor.
+- [x] Go'da MySQL adaptörü (`internal/myproto`): paket çerçeveleme + result-set
+      durum makinesi (auth→kolon tanımları→satırlar) + length-encoded değer maskeleme.
+- [x] Protokol-seçmeli proxy (`VK_PROTO=postgres|mysql`) — **aynı motor, iki adaptör**.
+- [x] Uçtan uca doğrulandı: `go-sql-driver` istemcisi MySQL proxy'den maskeli veri aldı
+      (`tc_kimlik=100******46`...). Birim testleri (lenenc/kolon adı/satır) geçti.
+- 📦 **Çıktı:** ✅ Go tarafı tam ürün — **2 gerçek DB protokolü, 1 çekirdek motor** ("tüm veritabanları" iddiası kanıtlandı).
 
 ### FAZ 6 — Rust Veri Düzlemi + Benchmark · Hafta 12–14 · 🔄 devam
 - [x] Rust'ta PostgreSQL parse + maskeleme (`rust/src/{engine,pgproto}.rs`) — Go ile aynı özellik seti, PII motoru portu, birim testleri 6/6 geçti, uçtan uca parite doğrulandı (aynı maskeli çıktı).
@@ -222,5 +226,6 @@ verikalkani/
 4. [x] FAZ 2: PostgreSQL protokol parse'ı (`RowDescription` / `DataRow`) — Go, doğrulandı.
 5. [x] FAZ 3: Çekirdek PII motoru + birim testleri (10/10).
 6. [x] **FAZ 4: Maskeleme entegrasyonu → ⭐ MVP TAMAM** (Go, uçtan uca doğrulandı).
-7. [ ] FAZ 5: MySQL adaptörü (eklenti mimarisini kanıtla).
-8. [ ] FAZ 6: Rust veri düzlemi portu + **Go vs Rust benchmark**.
+7. [x] FAZ 5: MySQL adaptörü — eklenti mimarisi kanıtlandı (2 DB, 1 motor).
+8. [x] FAZ 6: Rust veri düzlemi portu + **Go vs Rust benchmark**.
+9. [ ] Sağlamlaştırma + Demo → Faz 7 (rapor) → TLS (stretch) — "hepsi sırayla".

@@ -1,15 +1,15 @@
 // VeriKalkanı — Şeffaf L7 Veritabanı Proxy'si (Go implementasyonu)
 //
-// FAZ 1: Şeffaf geçiş (byte'ları iki yönde aynen kopyala).
-// FAZ 2: db->client yönünü PostgreSQL protokolüne göre parse et.
-// FAZ 4: DataRow içindeki hassas verileri YERİNDE maskele (TC, kart, telefon,
-//        e-posta, IBAN) ve öyle ilet. Uygulama açık veri çektiğini sanır ama
-//        eline maskelenmiş veri geçer.
+// FAZ 1: Şeffaf geçiş.
+// FAZ 2: db->client'ı protokole göre parse et.
+// FAZ 4: DataRow/satır içindeki hassas verileri YERİNDE maskele.
+// FAZ 5: Protokol-seçmeli — aynı motor, PostgreSQL veya MySQL adaptörü
+//        (VK_PROTO=postgres|mysql). Eklenti mimarisinin kanıtı.
 //
 // Çalıştırma:
 //
-//	go run ./cmd/proxy
-//	VK_LISTEN=127.0.0.1:6432 VK_UPSTREAM=127.0.0.1:5432 go run ./cmd/proxy
+//	go run ./cmd/proxy                                   # PostgreSQL, :6432 -> :5432
+//	VK_PROTO=mysql VK_LISTEN=127.0.0.1:6433 VK_UPSTREAM=127.0.0.1:3306 go run ./cmd/proxy
 package main
 
 import (
@@ -22,13 +22,22 @@ import (
 	"sync"
 
 	"verikalkani/internal/engine"
+	"verikalkani/internal/myproto"
 	"verikalkani/internal/pgproto"
 )
 
 // quiet true ise satır-başı loglama kapatılır (benchmark için adil ölçüm).
 var quiet = os.Getenv("VK_QUIET") != ""
 
+// streamProc, bir DB->client akışını işleyen protokol adaptörünün ortak arayüzü.
+// Hem pgproto.Processor hem myproto.Processor bunu sağlar (eklenti noktası).
+type streamProc interface {
+	Feed([]byte) error
+	Flush() error
+}
+
 func main() {
+	proto := getenv("VK_PROTO", "postgres")
 	listenAddr := getenv("VK_LISTEN", "127.0.0.1:6432")
 	upstreamAddr := getenv("VK_UPSTREAM", "127.0.0.1:5432")
 
@@ -41,8 +50,8 @@ func main() {
 	}
 	defer ln.Close()
 
-	log.Printf("🛡️  VeriKalkanı (Go) dinliyor: %s -> %s", listenAddr, upstreamAddr)
-	log.Printf("    FAZ 4: PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)")
+	log.Printf("🛡️  VeriKalkanı (Go, %s) dinliyor: %s -> %s", proto, listenAddr, upstreamAddr)
+	log.Printf("    FAZ 5: PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)")
 
 	for {
 		client, err := ln.Accept()
@@ -50,12 +59,11 @@ func main() {
 			log.Printf("accept hatası: %v", err)
 			continue
 		}
-		go handleConnection(client, upstreamAddr, eng)
+		go handleConnection(client, upstreamAddr, proto, eng)
 	}
 }
 
-// handleConnection tek bir client bağlantısını yönetir.
-func handleConnection(client net.Conn, upstreamAddr string, eng *engine.Engine) {
+func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine) {
 	defer client.Close()
 
 	server, err := net.Dial("tcp", upstreamAddr)
@@ -69,20 +77,16 @@ func handleConnection(client net.Conn, upstreamAddr string, eng *engine.Engine) 
 	setNoDelay(server)
 	peer := client.RemoteAddr().String()
 
-	// db->client yönü: parse + maskele + ilet.
-	proc := &pgproto.Processor{
-		Out:  client,
-		Mask: eng.Mask,
-	}
-	if !quiet {
-		proc.OnRow = func(cols []string, vals []string, masked bool) {
-			tag := "açık"
-			if masked {
-				tag = "MASKELENDİ"
-			}
-			log.Printf("[pg %s] %s «%s»", tag, peer, formatRow(cols, vals))
+	onRow := func(cols []string, vals []string, masked bool) {
+		tag := "açık"
+		if masked {
+			tag = "MASKELENDİ"
 		}
+		log.Printf("[%s %s] %s «%s»", proto, tag, peer, formatRow(cols, vals))
 	}
+
+	// db->client yönü için protokole uygun adaptörü seç (aynı PII motoru).
+	proc := newProcessor(proto, client, eng, onRow)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -95,7 +99,7 @@ func handleConnection(client net.Conn, upstreamAddr string, eng *engine.Engine) 
 		halfCloseWrite(server)
 	}()
 
-	// db -> client: Processor üzerinden maskeleyerek ilet.
+	// db -> client: adaptör üzerinden maskeleyerek ilet.
 	go func() {
 		defer wg.Done()
 		s2c, _ = pipeThroughProcessor(server, proc)
@@ -106,9 +110,29 @@ func handleConnection(client net.Conn, upstreamAddr string, eng *engine.Engine) 
 	log.Printf("↔  %s kapandı (client→db: %d B, db→client: %d B)", peer, c2s, s2c)
 }
 
-// pipeThroughProcessor src'den okur ve her parçayı Processor'a besler. Processor
+// newProcessor protokole göre uygun adaptörü kurar.
+func newProcessor(proto string, out io.Writer, eng *engine.Engine,
+	onRow func(cols []string, vals []string, masked bool)) streamProc {
+
+	switch proto {
+	case "mysql":
+		mp := &myproto.Processor{Out: out, Mask: eng.Mask}
+		if !quiet {
+			mp.OnRow = onRow
+		}
+		return mp
+	default: // postgres
+		pp := &pgproto.Processor{Out: out, Mask: eng.Mask}
+		if !quiet {
+			pp.OnRow = onRow
+		}
+		return pp
+	}
+}
+
+// pipeThroughProcessor src'den okur ve her parçayı adaptöre besler; adaptör
 // işlenmiş (maskelenmiş) byte'ları kendi Out'una (client) yazar.
-func pipeThroughProcessor(src io.Reader, proc *pgproto.Processor) (int64, error) {
+func pipeThroughProcessor(src io.Reader, proc streamProc) (int64, error) {
 	buf := make([]byte, 32*1024)
 	var total int64
 	for {
@@ -129,7 +153,6 @@ func pipeThroughProcessor(src io.Reader, proc *pgproto.Processor) (int64, error)
 	}
 }
 
-// formatRow kolon adlarıyla değerleri "ad=değer" biçiminde birleştirir.
 func formatRow(cols, vals []string) string {
 	parts := make([]string, 0, len(vals))
 	for i, v := range vals {
@@ -148,7 +171,6 @@ func setNoDelay(c net.Conn) {
 	}
 }
 
-// halfCloseWrite yazma yönünü kapatır (bir yön bittiğinde karşı tarafa EOF iletir).
 func halfCloseWrite(c net.Conn) {
 	if tc, ok := c.(*net.TCPConn); ok {
 		_ = tc.CloseWrite()
