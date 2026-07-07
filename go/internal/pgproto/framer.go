@@ -40,7 +40,7 @@ type Processor struct {
 
 	Out   io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
 	Mask  MaskFunc  // nil ise maskeleme yok (şeffaf)
-	OnRow func(cols []string, vals []string, masked bool)
+	OnRow func(cols []string, vals []string, maskedCount int)
 }
 
 // Feed akıştan okunan yeni byte'ları işler. Tamamlanan her mesaj (gerekiyorsa
@@ -135,7 +135,7 @@ func (p *Processor) maskDataRow(body []byte) {
 	n := int(binary.BigEndian.Uint16(body[0:2]))
 	off := 2
 	vals := make([]string, 0, n)
-	anyMasked := false
+	maskedCount := 0
 
 	for i := 0; i < n; i++ {
 		if off+4 > len(body) {
@@ -158,7 +158,7 @@ func (p *Processor) maskDataRow(body []byte) {
 		if p.Mask != nil {
 			if masked, ok := p.Mask(col, string(cell)); ok && len(masked) == len(cell) {
 				copy(cell, masked) // YERİNDE, aynı uzunluk -> mesaj uzunluğu değişmez
-				anyMasked = true
+				maskedCount++
 			}
 		}
 		vals = append(vals, string(cell))
@@ -166,6 +166,6 @@ func (p *Processor) maskDataRow(body []byte) {
 	}
 
 	if p.OnRow != nil {
-		p.OnRow(p.lastCols, vals, anyMasked)
+		p.OnRow(p.lastCols, vals, maskedCount)
 	}
 }

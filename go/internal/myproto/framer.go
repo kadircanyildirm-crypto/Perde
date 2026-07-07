@@ -37,7 +37,7 @@ type Processor struct {
 
 	Out   io.Writer
 	Mask  MaskFunc
-	OnRow func(cols []string, vals []string, masked bool)
+	OnRow func(cols []string, vals []string, maskedCount int)
 
 	ph            phase
 	colsRemaining int
@@ -138,7 +138,7 @@ func (p *Processor) process(pkt []byte) {
 func (p *Processor) maskRow(body []byte) {
 	off := 0
 	vals := make([]string, 0, len(p.cols))
-	anyMasked := false
+	maskedCount := 0
 
 	for i := 0; off < len(body); i++ {
 		if body[off] == 0xfb { // NULL
@@ -163,7 +163,7 @@ func (p *Processor) maskRow(body []byte) {
 		if p.Mask != nil {
 			if masked, ok := p.Mask(col, string(cell)); ok && len(masked) == len(cell) {
 				copy(cell, masked) // yerinde, aynı uzunluk
-				anyMasked = true
+				maskedCount++
 			}
 		}
 		vals = append(vals, string(cell))
@@ -171,7 +171,7 @@ func (p *Processor) maskRow(body []byte) {
 	}
 
 	if p.OnRow != nil {
-		p.OnRow(p.cols, vals, anyMasked)
+		p.OnRow(p.cols, vals, maskedCount)
 	}
 }
 

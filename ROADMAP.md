@@ -74,7 +74,9 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 
 ### 🌟 Stretch
 - [x] **TLS-terminating mod** — şifreli (sslmode=require) bağlantılar da maskeleniyor (`VK_TLS=1`).
-- [ ] Extended/binary protocol · 3. adaptör PoC · Web izleme paneli · eşzamanlı throughput/p99.
+- [x] Eşzamanlı throughput/p99 · Bellek/CPU profili · **Web izleme paneli** (`VK_METRICS`, canlı HTML).
+- [x] YAML konfig + rol-tabanlı maskeleme (`VK_ROLE`).
+- [ ] Extended/binary protocol · 3. adaptör PoC · sunum slaytları.
 
 ---
 

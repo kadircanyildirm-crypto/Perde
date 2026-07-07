@@ -18,11 +18,13 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
 
 	"verikalkani/internal/engine"
+	"verikalkani/internal/metrics"
 	"verikalkani/internal/myproto"
 	"verikalkani/internal/pgproto"
 )
@@ -74,6 +76,18 @@ func main() {
 		log.Printf("    TLS-terminating mod AKTİF (kendinden imzalı sertifika)")
 	}
 
+	// Metrik sayaçları + canlı web izleme paneli (opsiyonel, VK_METRICS).
+	var met *metrics.Metrics
+	if addr := os.Getenv("VK_METRICS"); addr != "" {
+		met = metrics.New()
+		go func() {
+			log.Printf("    metrik paneli: http://%s", addr)
+			if err := http.ListenAndServe(addr, met.Handler()); err != nil {
+				log.Printf("metrik sunucu hatası: %v", err)
+			}
+		}()
+	}
+
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		log.Fatalf("dinleme hatası: %v", err)
@@ -89,11 +103,11 @@ func main() {
 			log.Printf("accept hatası: %v", err)
 			continue
 		}
-		go handleConnection(client, upstreamAddr, proto, eng, tlsCfg)
+		go handleConnection(client, upstreamAddr, proto, eng, tlsCfg, met)
 	}
 }
 
-func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine, tlsCfg *tls.Config) {
+func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine, tlsCfg *tls.Config, met *metrics.Metrics) {
 	defer func() { _ = client.Close() }()
 	peer := client.RemoteAddr().String()
 	setNoDelay(client)
@@ -117,9 +131,13 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	defer server.Close()
 	setNoDelay(server)
 
-	onRow := func(cols []string, vals []string, masked bool) {
+	onRow := func(cols []string, vals []string, maskedCount int) {
+		met.OnRow(maskedCount) // nil-güvenli
+		if quiet {
+			return
+		}
 		tag := "açık"
-		if masked {
+		if maskedCount > 0 {
 			tag = "MASKELENDİ"
 		}
 		log.Printf("[%s %s] %s «%s»", proto, tag, peer, formatRow(cols, vals))
@@ -147,26 +165,20 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	}()
 
 	wg.Wait()
+	met.OnConnClose(c2s, s2c) // nil-güvenli
 	log.Printf("↔  %s kapandı (client→db: %d B, db→client: %d B)", peer, c2s, s2c)
 }
 
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
-	onRow func(cols []string, vals []string, masked bool)) streamProc {
+	onRow func(cols []string, vals []string, maskedCount int)) streamProc {
 
+	// OnRow her zaman bağlanır (metrik + loglama onRow içinde ele alınır).
 	switch proto {
 	case "mysql":
-		mp := &myproto.Processor{Out: out, Mask: eng.Mask}
-		if !quiet {
-			mp.OnRow = onRow
-		}
-		return mp
+		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow}
 	default: // postgres
-		pp := &pgproto.Processor{Out: out, Mask: eng.Mask}
-		if !quiet {
-			pp.OnRow = onRow
-		}
-		return pp
+		return &pgproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow}
 	}
 }
 

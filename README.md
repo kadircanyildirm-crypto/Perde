@@ -51,7 +51,10 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 | `VK_CONFIG` | — | JSON/YAML kural dosyası ([JSON](./shared/config.example.json) · [YAML](./shared/config.example.yaml)) |
 | `VK_ROLE` | — | Rol-tabanlı maskeleme (ör. `analyst`, `admin`) — config'deki role bağlı |
 | `VK_TLS` | — | `1` ise TLS-terminating mod (PostgreSQL) |
+| `VK_METRICS` | — | Adres verilirse canlı web paneli açar (ör. `127.0.0.1:19091`) |
 | `VK_QUIET` | — | `1` ise satır-başı loglamayı kapatır |
+
+> **Canlı panel:** `VK_METRICS=127.0.0.1:19091 ./go/bin/proxy.exe` → tarayıcıda `http://127.0.0.1:19091` (bağlantı, maskelenen satır/değer, byte sayaçları; 1 sn'de bir güncellenir). JSON: `/metrics`.
 
 ```bash
 # PostgreSQL (varsayılan)
