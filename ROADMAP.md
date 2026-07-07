@@ -68,7 +68,9 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **Go** implementasyonu tamamlanmış (PostgreSQL + MySQL adaptörleri).
 - [x] **Rust** veri düzlemi implementasyonu tamamlanmış (PostgreSQL).
 - [x] **Go vs Rust benchmark raporu** (latency, throughput).
-- [ ] Konfig dosyası ile maskeleme kuralları yönetilebiliyor (Sağlamlaştırma fazı).
+- [x] Konfig dosyası ile maskeleme kuralları yönetilebiliyor (`VK_CONFIG`, JSON).
+- [x] Demo script'i (`scripts/demo.ps1`) — iki DB için öncesi/sonrası.
+- [x] pgproto + myproto + config birim testleri (kısmi-paket tamponlama dahil).
 
 ### 🌟 Stretch — Zaman kalırsa
 - [ ] TLS-terminating mod · Extended/binary protocol · 3. adaptör PoC · Web izleme paneli.

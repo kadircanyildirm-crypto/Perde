@@ -42,7 +42,16 @@ func main() {
 	upstreamAddr := getenv("VK_UPSTREAM", "127.0.0.1:5432")
 
 	// PII motoru (salt okunur -> tüm bağlantılarda paylaşılabilir).
+	// VK_CONFIG verilmişse kurallar dosyadan yüklenir; yoksa varsayılan.
 	eng := engine.Default()
+	if cfgPath := os.Getenv("VK_CONFIG"); cfgPath != "" {
+		e, err := engine.FromFile(cfgPath)
+		if err != nil {
+			log.Fatalf("konfig yükleme hatası (%s): %v", cfgPath, err)
+		}
+		eng = e
+		log.Printf("    konfig yüklendi: %s", cfgPath)
+	}
 
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {

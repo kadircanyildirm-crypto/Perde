@@ -1,0 +1,19 @@
+{
+  "_aciklama": "VeriKalkanı maskeleme konfigürasyonu. Proxy'yi VK_CONFIG=<bu dosya> ile çalıştırın. column_rules: kolon adı -> PII türü. Geçerli türler: tc_kimlik, credit_card, phone, email, iban. value_scan: kolon kuralı olmayan değerlerde checksum'lı heuristik tarama.",
+  "column_rules": {
+    "tc_kimlik": "tc_kimlik",
+    "tckn": "tc_kimlik",
+    "kimlik_no": "tc_kimlik",
+    "credit_card": "credit_card",
+    "kart_no": "credit_card",
+    "kredi_karti": "credit_card",
+    "phone": "phone",
+    "telefon": "phone",
+    "gsm": "phone",
+    "email": "email",
+    "eposta": "email",
+    "e_posta": "email",
+    "iban": "iban"
+  },
+  "value_scan": true
+}
