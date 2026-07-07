@@ -56,13 +56,13 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 
 ## 1. Başarı Kriterleri (Definition of Done)
 
-### 🎯 MVP — Olmazsa Olmaz
-- [ ] Şeffaf TCP proxy: uygulama proxy üzerinden sorunsuz sorgu çalıştırabiliyor. *(Rust: ✅ iskelet hazır)*
-- [ ] PostgreSQL sonuç setlerini parse edebiliyor (text format).
-- [ ] Çekirdek motor 5 PII tipini tespit ediyor: TC Kimlik, kredi kartı, telefon, e-posta, IBAN.
-- [ ] Hassas veriler maskeleniyor, bağlantı bozulmuyor.
-- [ ] "Emin değilsen dokunma" (fail-open) çalışıyor.
-- [ ] Birim testleri geçiyor.
+### 🎯 MVP — Olmazsa Olmaz · ✅ TAMAMLANDI
+- [x] Şeffaf TCP proxy: uygulama proxy üzerinden sorunsuz sorgu çalıştırabiliyor (Rust + Go).
+- [x] PostgreSQL sonuç setlerini parse edebiliyor (text format).
+- [x] Çekirdek motor 5 PII tipini tespit ediyor: TC Kimlik, kredi kartı, telefon, e-posta, IBAN.
+- [x] Hassas veriler maskeleniyor, bağlantı bozulmuyor (byte-identik iletim, uçtan uca doğrulandı).
+- [x] "Emin değilsen dokunma" (fail-open) çalışıyor.
+- [x] Birim testleri geçiyor (10/10).
 
 ### 🚀 Tam Sürüm — Hedeflenen
 - [ ] **Go** implementasyonu tamamlanmış (PostgreSQL + MySQL adaptörleri).
@@ -117,19 +117,20 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [ ] **(Rust)** Aynı parser — benchmark aşamasında (Faz 6).
 - 📦 **Çıktı:** ✅ Sonuç setlerini "gören" ama dokunmayan proxy (Go).
 
-### FAZ 3 — Çekirdek PII Motoru (DB-agnostic) · Hafta 6–8
-- [ ] Arayüz: `(kolon adı, değer)` → `(PII mi?, maskeli değer)`.
-- [ ] Detektörler: **TC Kimlik** (checksum), **kredi kartı** (Luhn), **telefon**, **e-posta**, **IBAN**.
-- [ ] Kolon adı ipucu + değer doğrulaması kombinasyonu.
-- [ ] Konfig dosyası + her detektör için **birim testleri**.
-- 📦 **Çıktı:** Bağımsız, test edilmiş tespit kütüphanesi.
+### FAZ 3 — Çekirdek PII Motoru (DB-agnostic) · Hafta 6–8 · ✅ (Go)
+- [x] Arayüz: `Mask(kolon adı, değer)` → `(maskeli değer, maskelendi mi?)` — `internal/engine`.
+- [x] Detektörler: **TC Kimlik** (checksum), **kredi kartı** (Luhn), **telefon**, **e-posta**, **IBAN** (mod-97).
+- [x] Kolon adı kuralı + değer doğrulaması (heuristik tarama) kombinasyonu.
+- [x] Konfig (kolon kuralları, kod içi `Default()`) + her detektör için **birim testleri (10/10 geçti)**.
+- [ ] (İyileştirme) Kuralları harici YAML/JSON konfig dosyasına taşı — sonraya.
+- 📦 **Çıktı:** ✅ Bağımsız, test edilmiş tespit kütüphanesi.
 
-### FAZ 4 — Entegrasyon: PostgreSQL Maskeleme · Hafta 8–10 · ⭐ MVP BİTİŞ
-- [ ] Motoru `DataRow` yeniden yazımına entegre et.
-- [ ] **Aynı-uzunlukta maske** (`5551234567`→`555*******`).
-- [ ] **Fail-open:** parse edilemeyen → aynen ilet.
-- [ ] Uçtan uca test.
-- 📦 **Çıktı:** Çalışan PostgreSQL PII maskeleme proxy'si = **MVP TAMAM.**
+### FAZ 4 — Entegrasyon: PostgreSQL Maskeleme · Hafta 8–10 · ⭐ ✅ MVP BİTTİ (Go)
+- [x] Motoru `DataRow` yeniden yazımına entegre et (`pgproto.Processor`, yerinde maskeleme).
+- [x] **Aynı-uzunlukta maske** (`5551234567`→`555*******`) — mesaj uzunluğu değişmez.
+- [x] **Fail-open:** anlamsız/kısmi paket → aynen ilet, bağlantı bozulmaz.
+- [x] **Uçtan uca test:** istemci `tc_kimlik=100******46`, `credit_card=************1111` aldı; `db→client` byte sayısı değişmedi (1174 B).
+- 📦 **Çıktı:** ✅ Çalışan PostgreSQL PII maskeleme proxy'si = **MVP TAMAM.**
 
 ### FAZ 5 — Go Tam Ürün + MySQL Adaptörü · Hafta 10–12
 - [ ] Go'da: transparan proxy + PostgreSQL adaptörü + çekirdek motor.
@@ -215,4 +216,7 @@ verikalkani/
 2. [x] Docker ortamı ayağa kalktı, proxy üzerinden uçtan uca test geçti (Faz 1 doğrulandı, Rust+Go).
 3. [x] Go kuruldu (1.26.4) → Go workspace.
 4. [x] FAZ 2: PostgreSQL protokol parse'ı (`RowDescription` / `DataRow`) — Go, doğrulandı.
-5. [ ] **FAZ 3: Çekirdek PII motoru** (TC Kimlik, Luhn, telefon, e-posta, IBAN) + birim testleri.
+5. [x] FAZ 3: Çekirdek PII motoru + birim testleri (10/10).
+6. [x] **FAZ 4: Maskeleme entegrasyonu → ⭐ MVP TAMAM** (Go, uçtan uca doğrulandı).
+7. [ ] FAZ 5: MySQL adaptörü (eklenti mimarisini kanıtla).
+8. [ ] FAZ 6: Rust veri düzlemi portu + **Go vs Rust benchmark**.

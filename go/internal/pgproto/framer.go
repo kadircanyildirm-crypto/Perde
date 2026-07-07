@@ -1,130 +1,141 @@
 // Package pgproto — PostgreSQL wire protocol (Backend -> Frontend) mesaj
-// çerçeveleyici ve parser'ı.
+// çerçeveleyici, parser'ı ve MASKELEYİCİSİ.
 //
-// FAZ 2: Sunucudan (DB) istemciye (uygulama) dönen byte akışını mesajlara böler
-// ve ilgilendiğimiz mesajları (RowDescription, DataRow) parse eder. Henüz
-// maskeleme YOK — sadece "görüyoruz".
+// FAZ 2: Sunucudan (DB) istemciye (uygulama) dönen akışı mesajlara böler ve
+//        RowDescription/DataRow parse eder.
+// FAZ 4: DataRow içindeki hassas değerleri YERİNDE (aynı byte uzunluğunda)
+//        maskeler ve mesajı öyle iletir. Aynı uzunluk sayesinde mesajın uzunluk
+//        alanı değişmez -> paket bozulmaz.
 //
 // Backend mesaj formatı (startup sonrası tüm mesajlar):
 //
 //	| tip (1 byte) | uzunluk (4 byte, big-endian, KENDİSİ dahil) | gövde (uzunluk-4) |
-//
-// Uzunluk alanı tip byte'ını İÇERMEZ ama kendi 4 byte'ını içerir.
 package pgproto
 
 import (
-	"encoding/binary"
 	"bytes"
+	"encoding/binary"
+	"io"
 )
 
-// Backend mesaj tipleri (bizi ilgilendirenler).
+// Backend mesaj tipleri (ilgilendiklerimiz).
 const (
 	msgRowDescription = 'T' // kolon metadata'sı
 	msgDataRow        = 'D' // satır değerleri
-	msgCommandComplete = 'C'
 )
 
-// RowHandler, parse edilen bir sonuç satırını alır. cols kolon adları,
-// vals aynı sıradaki değerlerdir (NULL değerler için nil).
-type RowHandler func(cols []string, vals []*string)
+// MaskFunc verilen kolon+değer için maskeli değeri döndürür. İkinci dönüş false
+// ise değer değiştirilmez. Maskeli değer, orijinalle AYNI byte uzunluğunda
+// olmalıdır; değilse Processor güvenlik için maskelemeyi atlar (fail-open).
+type MaskFunc func(column, value string) (string, bool)
 
-// Framer, gelen byte parçalarını (TCP segmentleri) biriktirir ve tam mesajlar
-// oluştukça parse eder. Tek bir bağlantının tek yönü (DB->client) için kullanılır.
+// Processor bir bağlantının DB->client yönünü işler: mesajları çerçeveler,
+// DataRow'ları maskeler ve (değiştirilmiş) byte'ları Out'a yazar.
 //
-// Şeffaflık: Framer byte'ları DEĞİŞTİRMEZ; sadece okur/parse eder. İletim
-// çağıran tarafın sorumluluğundadır.
-type Framer struct {
+// Şeffaflık/güvenlik: Anlamadığı hiçbir mesaja dokunmaz; parse edemezse veri
+// aynen geçer (fail-open). Bağlantı asla bozulmaz.
+type Processor struct {
 	buf      []byte   // henüz tamamlanmamış mesaj tamponu
-	lastCols []string // en son görülen RowDescription'ın kolon adları
-	OnRow    RowHandler
+	lastCols []string // en son RowDescription'ın kolon adları
+
+	Out   io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
+	Mask  MaskFunc  // nil ise maskeleme yok (şeffaf)
+	OnRow func(cols []string, vals []string, masked bool)
 }
 
-// NewFramer verilen satır işleyiciyle bir Framer oluşturur.
-func NewFramer(onRow RowHandler) *Framer {
-	return &Framer{OnRow: onRow}
-}
-
-// Feed, akıştan okunan yeni byte'ları framer'a besler ve o an tamamlanan tüm
-// mesajları işler. Bir mesaj birden çok Feed çağrısına yayılabilir; kısmi
-// mesajlar bir sonraki Feed'e kadar tamponda bekler.
-func (f *Framer) Feed(p []byte) {
-	f.buf = append(f.buf, p...)
+// Feed akıştan okunan yeni byte'ları işler. Tamamlanan her mesaj (gerekiyorsa
+// maskelenerek) Out'a yazılır; kısmi mesaj bir sonraki Feed'e kadar bekletilir.
+func (p *Processor) Feed(chunk []byte) error {
+	p.buf = append(p.buf, chunk...)
 
 	for {
-		// En az tip(1) + uzunluk(4) = 5 byte olmadan mesaj başlığını okuyamayız.
-		if len(f.buf) < 5 {
-			return
+		if len(p.buf) < 5 { // tip(1)+uzunluk(4) başlığı için yetersiz
+			return nil
 		}
-		// Uzunluk kendi 4 byte'ını içerir; toplam mesaj = 1 (tip) + uzunluk.
-		length := binary.BigEndian.Uint32(f.buf[1:5])
-		total := 1 + int(length)
+		length := binary.BigEndian.Uint32(p.buf[1:5])
 
-		// Bozuk/anlamsız uzunluk -> güvenli tarafta kal, tamponu bırak.
-		// (Fail-open: parse edemezsek loglamayız; iletim zaten ayrı akıyor.)
-		if length < 4 || total > 64<<20 { // 64 MB üstü mesaj beklemiyoruz
-			f.buf = nil
-			return
-		}
-		// Mesaj henüz tam gelmedi -> daha fazla byte bekle.
-		if len(f.buf) < total {
-			return
+		// Anlamsız uzunluk -> fail-open: tamponu aynen ilet, parse etmeyi bırak.
+		if length < 4 || length > 64<<20 { // 64 MB üstü mesaj beklemiyoruz
+			err := p.write(p.buf)
+			p.buf = nil
+			return err
 		}
 
-		msg := f.buf[:total]
-		f.handle(msg[0], msg[5:total]) // tip, gövde
-		f.buf = f.buf[total:]
+		total := 1 + int(length) // tip byte'ı + gövde
+		if len(p.buf) < total {  // mesaj henüz tam gelmedi
+			return nil
+		}
+
+		msg := p.buf[:total]
+		p.process(msg)              // DataRow ise yerinde maskele
+		if err := p.write(msg); err != nil {
+			return err
+		}
+		p.buf = p.buf[total:]
 	}
 }
 
-// handle tek bir tam mesajı tipine göre işler.
-func (f *Framer) handle(typ byte, body []byte) {
-	switch typ {
+// Flush tamponda kalan (varsa kısmi) byte'ları iletir. Bağlantı kapanırken
+// çağrılır ki hiçbir byte kaybolmasın (şeffaflık).
+func (p *Processor) Flush() error {
+	if len(p.buf) == 0 {
+		return nil
+	}
+	err := p.write(p.buf)
+	p.buf = nil
+	return err
+}
+
+func (p *Processor) write(b []byte) error {
+	if p.Out == nil || len(b) == 0 {
+		return nil
+	}
+	_, err := p.Out.Write(b)
+	return err
+}
+
+func (p *Processor) process(msg []byte) {
+	switch msg[0] {
 	case msgRowDescription:
-		f.parseRowDescription(body)
+		p.parseRowDescription(msg[5:])
 	case msgDataRow:
-		f.parseDataRow(body)
+		p.maskDataRow(msg[5:])
 	}
 }
 
 // parseRowDescription kolon adlarını çıkarır.
-// Gövde: kolonSayısı(2) + her kolon için:
-//
-//	ad(null-terminated) tabloOID(4) kolonNo(2) tipOID(4) tipBoyutu(2) tipModu(4) format(2)
-func (f *Framer) parseRowDescription(body []byte) {
+// Gövde: kolonSayısı(2) + her kolon için: ad(null-terminated) + sabit 18 byte alan.
+func (p *Processor) parseRowDescription(body []byte) {
 	if len(body) < 2 {
 		return
 	}
 	n := int(binary.BigEndian.Uint16(body[0:2]))
 	off := 2
 	cols := make([]string, 0, n)
-
 	for i := 0; i < n; i++ {
-		// Kolon adı: null ile biten string.
 		z := bytes.IndexByte(body[off:], 0)
 		if z < 0 {
-			return // bozuk; sessizce çık
+			return
 		}
-		name := string(body[off : off+z])
-		off += z + 1
-		// Ardından sabit 18 byte alan var (4+2+4+2+4+2).
-		off += 18
-		cols = append(cols, name)
+		cols = append(cols, string(body[off:off+z]))
+		off += z + 1 + 18 // ad + null + (tabloOID..format = 18 byte)
 		if off > len(body) {
 			return
 		}
 	}
-	f.lastCols = cols
+	p.lastCols = cols
 }
 
-// parseDataRow satırdaki değerleri çıkarır ve OnRow'u tetikler.
-// Gövde: kolonSayısı(2) + her değer için: uzunluk(4, -1=NULL) + değerByte'ları
-func (f *Framer) parseDataRow(body []byte) {
+// maskDataRow satırdaki değerleri gezip hassas olanları YERİNDE maskeler.
+// Gövde: kolonSayısı(2) + her değer için: uzunluk(4, -1=NULL) + değerByte'ları.
+func (p *Processor) maskDataRow(body []byte) {
 	if len(body) < 2 {
 		return
 	}
 	n := int(binary.BigEndian.Uint16(body[0:2]))
 	off := 2
-	vals := make([]*string, 0, n)
+	vals := make([]string, 0, n)
+	anyMasked := false
 
 	for i := 0; i < n; i++ {
 		if off+4 > len(body) {
@@ -133,18 +144,28 @@ func (f *Framer) parseDataRow(body []byte) {
 		l := int32(binary.BigEndian.Uint32(body[off : off+4]))
 		off += 4
 		if l == -1 { // NULL
-			vals = append(vals, nil)
+			vals = append(vals, "NULL")
 			continue
 		}
 		if off+int(l) > len(body) {
 			return
 		}
-		s := string(body[off : off+int(l)])
-		vals = append(vals, &s)
+		cell := body[off : off+int(l)] // mesajın içindeki değer byte'ları
+		col := ""
+		if i < len(p.lastCols) {
+			col = p.lastCols[i]
+		}
+		if p.Mask != nil {
+			if masked, ok := p.Mask(col, string(cell)); ok && len(masked) == len(cell) {
+				copy(cell, masked) // YERİNDE, aynı uzunluk -> mesaj uzunluğu değişmez
+				anyMasked = true
+			}
+		}
+		vals = append(vals, string(cell))
 		off += int(l)
 	}
 
-	if f.OnRow != nil {
-		f.OnRow(f.lastCols, vals)
+	if p.OnRow != nil {
+		p.OnRow(p.lastCols, vals, anyMasked)
 	}
 }

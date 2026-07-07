@@ -51,10 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{name:<15} {tc:<12} {card:<19} {phone:<12} {email}");
     }
 
-    println!(
-        "\n✔ {} satır PROXY üzerinden alındı. FAZ 1 (şeffaf geçiş) çalışıyor.",
-        rows.len()
-    );
-    println!("ℹ  Veri şu an AÇIK — maskeleme Faz 3–4'te eklenecek.");
+    println!("\n✔ {} satır PROXY üzerinden alındı.", rows.len());
+    println!("ℹ  Bu istemci AÇIK veri çektiğini sanıyor; proxy PII'yı şeffafça maskeliyor.");
     Ok(())
 }
