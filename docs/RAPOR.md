@@ -1,0 +1,229 @@
+# VeriKalkanı: Şeffaf L7 Veritabanı PII Maskeleme Proxy'si
+### Go ve Rust ile Karşılaştırmalı Bir Uygulama
+
+**Yazar:** Kadir Can Yıldırım
+**Tarih:** Temmuz 2026
+**Tür:** Dönem/Bitirme Projesi Raporu (taslak)
+
+---
+
+## Özet
+
+Bu çalışmada, uygulama ile veritabanı arasına **şeffaf (transparent)** biçimde
+yerleşen, dönen sonuç setlerindeki hassas kişisel verileri (TC Kimlik No, kredi
+kartı, telefon, e-posta, IBAN) **gerçek zamanlı** tespit edip maskeleyen bir L7
+(uygulama katmanı) proxy tasarlanıp gerçeklenmiştir. Sistem, uygulama kaynak
+kodunda hiçbir değişiklik gerektirmeden araya girer: uygulama açık veri çektiğini
+sanırken eline maskelenmiş veri geçer. Mimari iki katmanlıdır — veritabanından
+**bağımsız bir PII motoru** ve her veritabanı için bir **protokol adaptörü** —
+ve bu sayede PostgreSQL ile MySQL, tek bir maskeleme motoruyla desteklenmiştir.
+Aynı mimari **Go ve Rust** dillerinde ayrı ayrı gerçeklenip performansları
+karşılaştırılmıştır. Bulgular, Rust sürümünün proxy ek yükünü Go'ya kıyasla
+yaklaşık **2,7× daha az** tuttuğunu göstermektedir. Maskeleme, paket bütünlüğünü
+koruyan **aynı-uzunlukta** bir strateji ve "emin değilsen dokunma" (fail-open)
+ilkesiyle güvenli biçimde uygulanmıştır.
+
+**Anahtar kelimeler:** veri maskeleme, PII, L7 proxy, wire protocol, PostgreSQL,
+MySQL, Go, Rust, veri gizliliği.
+
+---
+
+## 1. Giriş
+
+Kurumsal uygulamalarda geliştiriciler, test ekipleri ve üçüncü taraf araçlar sık
+sık üretim benzeri verilere erişir. Bu erişim, KVKK/GDPR gibi düzenlemeler
+açısından ciddi bir mahremiyet riski oluşturur: bir `SELECT` sorgusu, gerçek TC
+Kimlik numaralarını veya kredi kartı bilgilerini olduğu gibi döndürebilir.
+Geleneksel çözümler ya uygulama kodunu değiştirmeyi (maliyetli, hataya açık) ya
+da veritabanında ayrı maskeli görünümler tutmayı gerektirir.
+
+Bu çalışma, **araya giren şeffaf bir proxy** ile problemi ağ katmanında çözer:
+uygulama ile veritabanı arasındaki TCP trafiği dinlenir, sorgu yanıtlarındaki
+hassas alanlar tespit edilip maskelenir ve uygulamaya öyle iletilir. Uygulamada
+tek değişiklik, bağlantı adresinin proxy'ye yönlendirilmesidir.
+
+### Katkılar
+1. Protokolden bağımsız, **eklenti mimarili** bir maskeleme proxy'si; tek motorla
+   PostgreSQL ve MySQL desteği.
+2. **Türkiye'ye özgü PII** doğrulaması: TC Kimlik checksum ve TR IBAN mod-97.
+3. Aynı sistemin **Go ve Rust** ile karşılaştırmalı gerçeklenmesi ve performans
+   analizi.
+4. Paket bütünlüğünü bozmayan **aynı-uzunlukta maske** ve **fail-open** güvenlik
+   modeli.
+
+---
+
+## 2. Amaç ve Kapsam
+
+**Amaç:** Uygulama şeffaflığını koruyarak, sonuç setlerindeki PII'yı gerçek
+zamanlı maskeleyen, düşük gecikmeli ve genişletilebilir bir L7 proxy geliştirmek.
+
+**Kapsam içi:** Ağ üzerinden konuşan (client-server) veritabanları — PostgreSQL
+ve MySQL/MariaDB. Text-protocol sonuç setleri. Şifresiz (non-TLS) bağlantılar.
+
+**Kapsam dışı:** Gömülü (embedded) veritabanları (ör. SQLite) — ağ katmanı
+bulunmadığından proxy'lenemez. Binary/extended protocol ve TLS, gelecek çalışma
+olarak bırakılmıştır (bkz. Bölüm 8).
+
+---
+
+## 3. İlgili Çalışmalar
+
+Dinamik veri maskeleme ticari ürünlerde mevcuttur (DataSunrise, Imperva Data
+Security, Satori). Bazı veritabanları yerel "dynamic data masking" sunar (ör.
+SQL Server). ProxySQL ve pgbouncer gibi proxy'ler bağlantı havuzlama/yönlendirme
+için kullanılır ancak PII maskeleme sunmaz. Bu çalışmanın ayırt edici yönü;
+açık kaynak, protokolden bağımsız, Türkiye'ye özgü PII'ya odaklı ve **Go/Rust
+karşılaştırmalı** bir akademik gerçeklemedir. Özgünlük iddiası, kavramın
+kendisinden çok bu bütünleşik gerçekleme ve karşılaştırmalı analizdedir.
+
+---
+
+## 4. Sistem Mimarisi
+
+Sistem iki katmandan oluşur:
+
+```
+┌───────────────────────────────────────────────────────┐
+│  PROTOKOL ADAPTÖRLERİ  (DB'ye özgü)                     │
+│  [PostgreSQL]  [MySQL]  [ ... genişletilebilir ]        │
+└─────────────────────────┬─────────────────────────────┘
+                          │ ortak arayüz: Feed()/Flush()
+                          │ + Mask(kolon, değer)
+┌─────────────────────────▼─────────────────────────────┐
+│  ÇEKİRDEK PII MOTORU  (DB'den bağımsız)                 │
+│  Tespit (TC/Luhn/IBAN/e-posta) + Maskeleme + Konfig     │
+└───────────────────────────────────────────────────────┘
+```
+
+**Veri akışı:** Proxy iki yönlü çalışır. İstemci→sunucu yönü (sorgular) şeffaf
+kopyalanır. Sunucu→istemci yönü (yanıtlar) ilgili protokol adaptöründen geçer;
+adaptör sonuç satırlarını çözümler, her değeri çekirdek motora sorar ve gerekirse
+**yerinde** maskeler.
+
+**Genişletilebilirlik:** "Tüm veritabanları" iddiası, her yeni DB'nin yalnızca
+yeni bir adaptör (Feed/Flush arayüzünü sağlayan) gerektirmesinden gelir; motor
+değişmez. Bu, 2 tam adaptör (PostgreSQL, MySQL) ile kanıtlanmıştır.
+
+---
+
+## 5. Uygulama
+
+### 5.1 Şeffaf TCP Proxy
+Proxy bir portu dinler, gelen her bağlantı için hedef veritabanına bir bağlantı
+açar ve iki yönü eşzamanlı köprüler. Düşük gecikme için Nagle algoritması kapatılır
+(`TCP_NODELAY`). Bağlantı yaşam döngüsü ve yarı-kapanma (half-close) doğru ele
+alınır.
+
+### 5.2 PostgreSQL Adaptörü
+PostgreSQL Backend protokolünde her mesaj `| tip(1) | uzunluk(4, big-endian) |
+gövde |` biçimindedir. Adaptör bu mesajları çerçeveler; `RowDescription` (`T`)
+mesajından **kolon adlarını**, `DataRow` (`D`) mesajından **değerleri** çıkarır
+(text format). Mesajlar TCP segmentleri arasına bölünebildiğinden, tam mesaj
+oluşana dek bir tampon tutulur (kısmi-paket tamponlama birim testiyle doğrulanmıştır).
+
+### 5.3 MySQL Adaptörü
+MySQL paketleri `| uzunluk(3, little-endian) | sıra no(1) | gövde |` biçimindedir
+ve mesajlar **kendini tanımlamaz**. Bu nedenle bir **durum makinesi** kullanılır:
+`auth` → `idle` (komut fazı) → `kolon tanımları` → `satırlar`. Kolon tanımı
+paketinden kolon adı, satır paketlerinden ise **length-encoded string** değerler
+çözümlenir (NULL = `0xFB`). Sonuç seti, `deprecate_eof` moduna uygun olarak
+`0xFE` (kısa) paketle sonlandırılır. Kimlik doğrulaması `mysql_native_password`
+ile şifresiz test edilmiştir.
+
+### 5.4 PII Tespit Motoru
+Motor, `(kolon adı, değer)` alır ve `(maskeli değer, maskelendi mi?)` döndürür.
+İki tespit yolu vardır: (i) **kolon-adı kuralı** (deterministik, güvenilir —
+kolon "hassas" ilan edilmişse değerden bağımsız maskelenir); (ii) **değer taraması**
+(checksum'lı doğrulayıcılarla beklenmedik kolonlardaki sızıntıları yakalar).
+Doğrulayıcılar:
+- **TC Kimlik:** 11 hane + resmi checksum (10. ve 11. hane algoritması).
+- **Kredi kartı:** Luhn algoritması.
+- **TR IBAN:** 26 karakter + mod-97 == 1.
+- **E-posta / telefon:** desen tabanlı.
+
+Detektörlerin her biri pozitif ve negatif durumlar için birim testiyle
+doğrulanmıştır (Go 10+ test, Rust 6 test).
+
+### 5.5 Maskeleme ve Güvenlik İlkeleri
+- **Aynı-uzunlukta maske:** `5551234567 → 555*******`. Byte sayısı korunduğundan
+  paketin uzunluk alanları yeniden hesaplanmaz; paket bozulmaz.
+- **Fail-open ("emin değilsen dokunma"):** Adaptör anlamadığı/kısmi bir paketi
+  aynen iletir; en kötü senaryo bir verinin maskelenmemesidir, bağlantının
+  kopması değil. Bu ilke, üretim güvenliği için kritiktir.
+
+---
+
+## 6. Go vs Rust Karşılaştırmalı Uygulama
+
+Projenin başlıca özgün yönü, aynı mimarinin iki dilde gerçeklenmesidir:
+- **Go:** Referans/tam ürün — PostgreSQL + MySQL adaptörleri, çekirdek motor,
+  konfig, testler. Goroutine tabanlı eşzamanlılık.
+- **Rust:** Veri düzlemi portu — PostgreSQL adaptörü + motor (saf `std`, `tokio`
+  async). Go ile **birebir aynı çıktı** (parite doğrulandı).
+
+İki gerçekleme, FFI olmadan, ayrı ve temiz kod tabanları olarak tutulmuştur;
+böylece adil bir performans karşılaştırması mümkün olur.
+
+---
+
+## 7. Deneysel Değerlendirme
+
+**Yöntem:** Tek bağlantı üzerinden ısınma sonrası N sıralı `SELECT`; üç senaryo
+(doğrudan DB, Go proxy, Rust proxy); her senaryo izole, tekrarlı koşular. Adil
+karşılaştırma için Go proxy'de satır-başı loglama kapatıldı; her iki proxy de
+release/optimize derlemeli.
+
+| Senaryo | qps (ort.) | ort. gecikme | Proxy ek yükü |
+|---|---:|---:|---:|
+| Doğrudan DB | ~674 | ~1485 µs | — |
+| Go proxy | ~470 | ~2125 µs | +~640 µs |
+| Rust proxy | ~580 | ~1724 µs | +~239 µs |
+
+**Bulgular:** Rust proxy, maskeleme için Go'ya kıyasla yaklaşık **2,7× daha az
+gecikme** ekler (~+239µs vs ~+640µs) ve **~%23 daha yüksek throughput** sağlar.
+Muhtemel nedenler: Rust'ta çöp toplayıcı bulunmaması ve hot path'te daha az
+bellek tahsisi. İki dil de yüksek performanslıdır; fark, gecikmeye duyarlı,
+yüksek ölçekli senaryolarda önem kazanır. (Ayrıntı: `benchmarks/results.md`.)
+
+---
+
+## 8. Tartışma ve Sınırlamalar
+
+- **TLS:** Şifreli bağlantılar şu an okunamaz; TLS-terminating mod (sertifika
+  yönetimiyle) gelecek çalışmadır.
+- **Binary/extended protocol:** ORM'lerin kullandığı binary result format henüz
+  desteklenmez; bu durumda fail-open ile veri aynen geçer (maskelenmez).
+- **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
+- **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
+  mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
+  karşılaştırma anlamlıdır. Eşzamanlı çok-bağlantılı throughput ve p99 kuyruk
+  gecikmesi ölçülmemiştir.
+- **Yanlış pozitif/negatif:** Değer taraması, checksum'lı güçlü sinyallere
+  dayandırılarak yanlış pozitif azaltılmıştır; telefon değer-taramasından
+  kasıtlı çıkarılmıştır.
+
+---
+
+## 9. Sonuç ve Gelecek Çalışmalar
+
+Şeffaf, protokolden bağımsız bir PII maskeleme proxy'si başarıyla gerçeklenmiş;
+PostgreSQL ve MySQL üzerinde uçtan uca doğrulanmıştır. Go/Rust karşılaştırması,
+bu tür byte-yoğun bir veri düzlemi için Rust'ın ölçülebilir bir gecikme avantajı
+sunduğunu göstermiştir.
+
+**Gelecek çalışmalar:** TLS-terminating mod; binary/extended protocol desteği;
+üçüncü bir adaptör (SQL Server veya MongoDB) PoC'si; eşzamanlı throughput + p99
+ölçümü; bellek/CPU profili; harici konfig'in YAML'a ve rol-tabanlı maskeleme
+politikalarına genişletilmesi.
+
+---
+
+## Kaynaklar
+
+1. PostgreSQL Frontend/Backend Protocol. https://www.postgresql.org/docs/current/protocol.html
+2. MySQL Client/Server Protocol. https://dev.mysql.com/doc/dev/mysql-server/latest/PAGE_PROTOCOL.html
+3. ISO/IEC 7812 (Luhn algoritması); ISO 13616 (IBAN).
+4. T.C. Kimlik No doğrulama algoritması (NVİ).
+5. KVKK — 6698 sayılı Kişisel Verilerin Korunması Kanunu.
+6. Proje deposu: `ROADMAP.md`, `benchmarks/results.md`.

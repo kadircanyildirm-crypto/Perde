@@ -153,10 +153,12 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [ ] Stretch: TLS, binary format, 3. adaptör PoC.
 - 📦 **Çıktı:** ✅ Karşılaştırmalı benchmark raporu (`benchmarks/results.md`).
 
-### FAZ 7 — Dokümantasyon, Rapor & Demo · Hafta 14–16
-- [ ] Mimari dokümanı + diyagramlar + Go vs Rust analizi.
-- [ ] Final rapor / bitirme tezi + sunum + canlı demo scripti.
-- 📦 **Çıktı:** Rapor + sunum + çalışan demo.
+### FAZ 7 — Dokümantasyon, Rapor & Demo · Hafta 14–16 · ✅ (taslak)
+- [x] Mimari dokümanı + Go vs Rust analizi (`docs/RAPOR.md` — akademik rapor taslağı).
+- [x] Canlı demo scripti (`scripts/demo.ps1`).
+- [x] Protokol notları (`docs/protocol-notes.md`), benchmark raporu (`benchmarks/results.md`).
+- [ ] Sunum slaytları (rapordan türetilebilir).
+- 📦 **Çıktı:** ✅ Rapor taslağı + çalışan demo + benchmark.
 
 ---
 
