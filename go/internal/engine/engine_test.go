@@ -158,6 +158,20 @@ func TestEngineScanValue(t *testing.T) {
 	}
 }
 
+// TestPhoneValueScan G-01/G-03: takma adlı/bilinmeyen kolondaki telefon değerinin
+// de değer-taramasıyla maskelendiğini doğrular (alias ile sızma önlenir).
+func TestPhoneValueScan(t *testing.T) {
+	e := Default()
+	// SELECT phone AS musteri_no ... -> kolon "musteri_no", değer telefon -> maskeli.
+	if m, ok := e.Mask("musteri_no", "5551234567"); !ok || m != "555*******" {
+		t.Errorf("takma adlı telefon maskelenmedi: %q ok=%v", m, ok)
+	}
+	// Telefon olmayan (1 ile başlayan) 10 haneli değer -> maskelenmemeli.
+	if _, ok := e.Mask("adet", "1234567890"); ok {
+		t.Error("telefon olmayan değer maskelendi (yanlış pozitif)")
+	}
+}
+
 // TestEngineNoMask hassas OLMAYAN verinin dokunulmadan geçtiğini doğrular.
 func TestEngineNoMask(t *testing.T) {
 	e := Default()

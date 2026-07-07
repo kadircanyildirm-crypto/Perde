@@ -76,6 +76,9 @@ fn scan_value(v: &str) -> Option<Kind> {
         Some(Kind::Email)
     } else if valid_luhn(v) {
         Some(Kind::Card)
+    } else if looks_phone_tr(v) {
+        // G-01/G-03: değerin tamamı telefon ise maskele (alias/ifade sızıntısını önler).
+        Some(Kind::Phone)
     } else {
         None
     }
@@ -182,9 +185,8 @@ pub fn valid_iban_tr(s: &str) -> bool {
     rem == 1
 }
 
-/// Değerin bir TR telefon numarasına benzeyip benzemediği (sadece kolon kuralıyla
-/// birlikte kullanılır; değer taramasında yalancı-pozitif riski yüksektir).
-#[allow(dead_code)] // paritede/ileride kullanılan public API
+/// Değerin bir TR telefon numarasına benzeyip benzemediği. Değer taramasında da
+/// kullanılır (G-01/G-03): değerin tamamı telefon ise maskelenir.
 pub fn looks_phone_tr(s: &str) -> bool {
     let d = only_digits(s);
     let b = d.as_bytes();

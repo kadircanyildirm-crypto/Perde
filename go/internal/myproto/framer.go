@@ -53,11 +53,19 @@ type Processor struct {
 	// bozulmasın diye maskelenmez, aynen geçirilir.
 	BinaryNext *atomic.Bool
 
-	ph            phase
-	colsRemaining int
-	cols          []string
-	binaryRS      bool // içinde bulunulan sonuç seti binary mi
+	// G-02: Strict true ise binary sonuç setleri (maskelenemeyen) geçirilmez,
+	// bağlantı kapatılır. OnFailOpen, binary satır geçişinde çağrılır (gözlem).
+	Strict     bool
+	OnFailOpen func()
+
+	ph              phase
+	colsRemaining   int
+	cols            []string
+	binaryRS        bool // içinde bulunulan sonuç seti binary mi
+	strictViolation bool // strict modda kapatma sinyali
 }
+
+var errFailClosed = errors.New("myproto: strict mod — binary sonuç seti, bağlantı kapatıldı")
 
 func (p *Processor) Feed(chunk []byte) error {
 	p.buf = append(p.buf, chunk...)
@@ -75,6 +83,9 @@ func (p *Processor) Feed(chunk []byte) error {
 		}
 		pkt := p.buf[:total]
 		p.process(pkt)
+		if p.strictViolation { // strict mod: sızıntı paketini iletmeden kapat
+			return errFailClosed
+		}
 		if err := p.write(pkt); err != nil {
 			return err
 		}
@@ -124,6 +135,14 @@ func (p *Processor) process(pkt []byte) {
 				p.colsRemaining = int(cnt)
 				p.cols = p.cols[:0]
 				p.binaryRS = p.BinaryNext != nil && p.BinaryNext.Load()
+				if p.binaryRS { // binary satırlar maskelenmeden geçer -> fail-open
+					if p.OnFailOpen != nil {
+						p.OnFailOpen()
+					}
+					if p.Strict {
+						p.strictViolation = true
+					}
+				}
 				p.ph = phaseColumnDefs
 			}
 		}

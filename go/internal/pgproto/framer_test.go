@@ -178,3 +178,26 @@ func TestFeedManyRows(t *testing.T) {
 		t.Errorf("uzunluk değişti (çok satır): %d != %d", len(got), len(stream))
 	}
 }
+
+// TestStrictFailClosed G-02: strict modda parse edilemeyen mesaj bağlantıyı
+// kapatır (hata döner) ve fail-open olayını sayar.
+func TestStrictFailClosed(t *testing.T) {
+	var out bytes.Buffer
+	failCount := 0
+	p := &Processor{Out: &out, Strict: true, OnFailOpen: func() { failCount++ }}
+
+	bad := []byte{'X', 0, 0, 0, 3} // uzunluk 3 (<4) -> anlamsız
+	if err := p.Feed(bad); err == nil {
+		t.Error("strict modda hata (fail-closed) bekleniyordu")
+	}
+	if failCount != 1 {
+		t.Errorf("OnFailOpen çağrı sayısı = %d; 1 bekleniyordu", failCount)
+	}
+
+	// Strict olmayan modda aynı girdi fail-open (hata yok, aynen iletilir).
+	var out2 bytes.Buffer
+	p2 := &Processor{Out: &out2}
+	if err := p2.Feed(bad); err != nil {
+		t.Errorf("strict olmayan modda hata olmamalıydı: %v", err)
+	}
+}

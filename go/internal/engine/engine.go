@@ -59,6 +59,10 @@ func (e *Engine) scanValue(v string) Kind {
 		return KindEmail
 	case ValidLuhn(v):
 		return KindCard
+	case LooksPhoneTR(v):
+		// G-01/G-03: değerin TAMAMI bir telefon ise maskele (alias/ifade ile
+		// sızmayı önler). Aşırı-maskeleme, sızıntıya tercih edilir (gizlilik önceliği).
+		return KindPhone
 	}
 	return KindNone
 }

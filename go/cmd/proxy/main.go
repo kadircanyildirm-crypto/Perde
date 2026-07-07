@@ -50,6 +50,9 @@ var idleTimeout = time.Duration(envInt("VK_IDLE_TIMEOUT", 0)) * time.Second // 0
 var upstreamTLS = os.Getenv("VK_UPSTREAM_TLS") != ""
 var upstreamInsecure = os.Getenv("VK_UPSTREAM_TLS_INSECURE") != ""
 
+// strict true ise maskelenemeyen (fail-open) veride bağlantı kapatılır (G-02).
+var strict = os.Getenv("VK_STRICT") != ""
+
 func envInt(key string, def int) int {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -271,7 +274,8 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 
 	// db->client yönü için protokole uygun adaptörü seç (aynı PII motoru).
 	var binaryNext atomic.Bool // sadece MySQL: sonraki sonuç seti binary mi?
-	proc := newProcessor(proto, client, eng, onRow, &binaryNext)
+	onFailOpen := func() { met.OnFailOpen() }
+	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -303,16 +307,16 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
-	onRow func(cols []string, vals []string, maskedCount int), binaryNext *atomic.Bool) streamProc {
+	onRow func(cols []string, vals []string, maskedCount int), binaryNext *atomic.Bool, onFailOpen func()) streamProc {
 
 	// OnRow her zaman bağlanır (metrik + loglama onRow içinde ele alınır).
 	switch proto {
 	case "mysql":
-		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow, BinaryNext: binaryNext}
+		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow, BinaryNext: binaryNext, Strict: strict, OnFailOpen: onFailOpen}
 	case "mongo": // PoC: BSON alanlarını isme göre maskeler (aynı motor)
-		return &mongo.Processor{Out: out, Mask: eng.Mask}
+		return &mongo.Processor{Out: out, Mask: eng.Mask, Strict: strict, OnFailOpen: onFailOpen}
 	default: // postgres
-		return &pgproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow}
+		return &pgproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
 	}
 }
 

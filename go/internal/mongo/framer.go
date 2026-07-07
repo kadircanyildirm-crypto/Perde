@@ -35,7 +35,13 @@ type Processor struct {
 	buf  []byte
 	Out  io.Writer
 	Mask MaskFunc
+
+	// G-02: strict mod + fail-open gözlem.
+	Strict     bool
+	OnFailOpen func()
 }
+
+var errFailClosed = errors.New("mongo: strict mod — parse edilemedi, bağlantı kapatıldı")
 
 func (p *Processor) Feed(chunk []byte) error {
 	p.buf = append(p.buf, chunk...)
@@ -44,7 +50,13 @@ func (p *Processor) Feed(chunk []byte) error {
 			return nil
 		}
 		msgLen := int(binary.LittleEndian.Uint32(p.buf[0:4]))
-		if msgLen < 16 { // anlamsız kısa -> fail-open (aynen ilet)
+		if msgLen < 16 { // anlamsız kısa -> fail-open (veya strict'te kapat)
+			if p.OnFailOpen != nil {
+				p.OnFailOpen()
+			}
+			if p.Strict {
+				return errFailClosed
+			}
 			err := p.write(p.buf)
 			p.buf = nil
 			return err

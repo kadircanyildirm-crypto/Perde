@@ -18,9 +18,19 @@ type Metrics struct {
 	RowsSeen      atomic.Int64
 	RowsMasked    atomic.Int64
 	ValuesMasked  atomic.Int64
+	FailOpen      atomic.Int64 // maskelenmeden geçen (fail-open) olay sayısı (G-02 gözlem)
 	BytesToDB     atomic.Int64
 	BytesToClient atomic.Int64
 	started       time.Time
+}
+
+// OnFailOpen bir veri maskelenmeden geçtiğinde (fail-open) çağrılır. Operatörler
+// bu sayacı izleyerek maskelemenin ne sıklıkta atlandığını görür.
+func (m *Metrics) OnFailOpen() {
+	if m == nil {
+		return
+	}
+	m.FailOpen.Add(1)
 }
 
 func New() *Metrics {
@@ -54,6 +64,7 @@ type snapshot struct {
 	RowsSeen      int64 `json:"rows_seen"`
 	RowsMasked    int64 `json:"rows_masked"`
 	ValuesMasked  int64 `json:"values_masked"`
+	FailOpen      int64 `json:"fail_open"`
 	BytesToDB     int64 `json:"bytes_to_db"`
 	BytesToClient int64 `json:"bytes_to_client"`
 	UptimeSec     int64 `json:"uptime_sec"`
@@ -65,6 +76,7 @@ func (m *Metrics) snap() snapshot {
 		RowsSeen:      m.RowsSeen.Load(),
 		RowsMasked:    m.RowsMasked.Load(),
 		ValuesMasked:  m.ValuesMasked.Load(),
+		FailOpen:      m.FailOpen.Load(),
 		BytesToDB:     m.BytesToDB.Load(),
 		BytesToClient: m.BytesToClient.Load(),
 		UptimeSec:     int64(time.Since(m.started).Seconds()),
@@ -128,7 +140,7 @@ const dashboardHTML = `<!doctype html><html lang="tr"><head><meta charset="utf-8
  .card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:1.2rem}
  .card .label{color:#94a3b8;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
  .card .val{font-size:2rem;font-weight:700;margin-top:.3rem}
- .mask{color:#34d399} .foot{margin-top:1.5rem;color:#64748b;font-size:.8rem}
+ .mask{color:#34d399} .warn{color:#fbbf24} .foot{margin-top:1.5rem;color:#64748b;font-size:.8rem}
 </style></head><body>
 <h1>🛡️ VeriKalkanı — Canlı İzleme Paneli</h1>
 <div class="sub">Proxy trafiği ve maskeleme metrikleri · 1 sn'de bir güncellenir</div>
@@ -137,6 +149,7 @@ const dashboardHTML = `<!doctype html><html lang="tr"><head><meta charset="utf-8
 <script>
  const cards=[["connections","Bağlantı",""],["rows_seen","Görülen Satır",""],
   ["rows_masked","Maskelenen Satır","mask"],["values_masked","Maskelenen Değer","mask"],
+  ["fail_open","Fail-open (maskelenmeyen)","warn"],
   ["bytes_to_client","İstemciye Byte",""],["bytes_to_db","DB'ye Byte",""]];
  const fmt=n=>Number(n).toLocaleString('tr-TR');
  async function tick(){

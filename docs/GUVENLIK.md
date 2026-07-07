@@ -188,9 +188,14 @@ Adaptörler güvenilmez binary işliyor; sınır kontrolleri var ama fuzz yok.
       (gerçek CA) kullanmalı; `VK_TLS_CERT` gerçek CA sertifikasını destekler.
       (İstemci tarafı sunucudan zorlanamaz; kılavuz + gerçek-cert desteği sağlandı.)
 
-**Aşama 4 — Maskeleme güvencesini güçlendir (en zor)**
-- [ ] G-02: "Sıkı mod" (fail-closed) seçeneği + fail-open metrik/uyarı.
-- [ ] G-01/G-03: Telefon için sınırlı değer-taraması; alias/ifade dayanıklılığı; tip-tabanlı tespit araştırması.
+**Aşama 4 — Maskeleme güvencesi** ✅
+- [x] **G-01/G-03:** Telefon değer-taramasına eklendi (Go+Rust). Artık **tüm string-tipi
+      PII** (TC/kart/IBAN/e-posta/telefon) kolon adından bağımsız, **değere göre**
+      maskelenir → `SELECT phone AS x` gibi takma ad/ifade sızıntıları kapandı. Birim testli.
+- [x] **G-02:** `VK_STRICT` (fail-closed) + `fail_open` metrik sayacı + panel kartı (uyarı).
+      Strict modda gerçekten parse edilemeyen veri → bağlantı kapatılır (birim testli).
+      **Dürüst not:** MySQL binary satırları değer-taramasıyla zaten maskelendiğinden
+      (sızıntı/fail-open YOK) strict orada tetiklenmez; `binaryNext` bir güvenlik ağıdır.
 
 **Aşama 5 — Süreç/otomasyon**
 - [ ] G-15: CI'a `govulncheck` + `cargo audit`.

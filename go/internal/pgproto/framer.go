@@ -48,7 +48,14 @@ type Processor struct {
 	Out   io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
 	Mask  MaskFunc  // nil ise maskeleme yok (şeffaf)
 	OnRow func(cols []string, vals []string, maskedCount int)
+
+	// G-02: Strict true ise fail-open (parse edilemeyen veri) durumunda bağlantı
+	// kapatılır (fail-closed). OnFailOpen, fail-open olayında çağrılır (gözlem).
+	Strict     bool
+	OnFailOpen func()
 }
+
+var errFailClosed = errors.New("pgproto: strict mod — parse edilemedi, bağlantı kapatıldı")
 
 // Feed akıştan okunan yeni byte'ları işler. Tamamlanan her mesaj (gerekiyorsa
 // maskelenerek) Out'a yazılır; kısmi mesaj bir sonraki Feed'e kadar bekletilir.
@@ -61,8 +68,14 @@ func (p *Processor) Feed(chunk []byte) error {
 		}
 		length := binary.BigEndian.Uint32(p.buf[1:5])
 
-		// Anlamsız kısa uzunluk -> fail-open: tamponu aynen ilet.
+		// Anlamsız kısa uzunluk -> fail-open (veya strict'te fail-closed).
 		if length < 4 {
+			if p.OnFailOpen != nil {
+				p.OnFailOpen()
+			}
+			if p.Strict {
+				return errFailClosed
+			}
 			err := p.write(p.buf)
 			p.buf = nil
 			return err
