@@ -53,6 +53,31 @@ var upstreamInsecure = os.Getenv("VK_UPSTREAM_TLS_INSECURE") != ""
 // strict true ise maskelenemeyen (fail-open) veride bağlantı kapatılır (G-02).
 var strict = os.Getenv("VK_STRICT") != ""
 
+// currentEngine hot-reload için atomik motor işaretçisidir. SIGHUP veya
+// POST /reload ile config yeniden yüklenir; yeni bağlantılar yeni motoru kullanır
+// (zero-downtime). Yükleme hatasında eski motor korunur.
+var currentEngine atomic.Pointer[engine.Engine]
+
+func reloadEngine() {
+	cfgPath := os.Getenv("VK_CONFIG")
+	if cfgPath == "" {
+		log.Printf("↻ yeniden yükleme atlandı (VK_CONFIG yok)")
+		return
+	}
+	c, err := engine.LoadConfig(cfgPath)
+	if err != nil {
+		log.Printf("↻ config yükleme hatası (eski korunuyor): %v", err)
+		return
+	}
+	e, err := c.EngineForRole(os.Getenv("VK_ROLE"))
+	if err != nil {
+		log.Printf("↻ rol hatası (eski korunuyor): %v", err)
+		return
+	}
+	currentEngine.Store(e)
+	log.Printf("↻ config yeniden yüklendi: %s", cfgPath)
+}
+
 func envInt(key string, def int) int {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -116,6 +141,7 @@ func main() {
 		}
 		log.Printf("    konfig: %s · rol: %s", cfgPath, role)
 	}
+	currentEngine.Store(eng) // hot-reload için atomik işaretçiye al
 
 	// TLS-terminating mod: şifreli (sslmode=require) istemci bağlantılarını da
 	// çözüp maskele. VK_TLS_CERT + VK_TLS_KEY verilirse üretim sertifikası
@@ -145,11 +171,20 @@ func main() {
 		met = metrics.New()
 		go func() {
 			log.Printf("    metrik paneli: http://%s", addr)
-			if err := http.ListenAndServe(addr, met.Handler(os.Getenv("VK_METRICS_TOKEN"))); err != nil {
+			if err := http.ListenAndServe(addr, met.Handler(os.Getenv("VK_METRICS_TOKEN"), reloadEngine)); err != nil {
 				log.Printf("metrik sunucu hatası: %v", err)
 			}
 		}()
 	}
+
+	// SIGHUP -> config hot-reload (Linux/container; Windows'ta tetiklenmez).
+	hupCh := make(chan os.Signal, 1)
+	signal.Notify(hupCh, syscall.SIGHUP)
+	go func() {
+		for range hupCh {
+			reloadEngine()
+		}
+	}()
 
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
@@ -201,12 +236,12 @@ func main() {
 			if sem != nil {
 				defer func() { <-sem }()
 			}
-			handleConnection(c, upstreamAddr, proto, eng, tlsCfg, met)
+			handleConnection(c, upstreamAddr, proto, tlsCfg, met)
 		}(client)
 	}
 }
 
-func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine, tlsCfg *tls.Config, met *metrics.Metrics) {
+func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.Config, met *metrics.Metrics) {
 	defer func() { _ = client.Close() }()
 	peer := client.RemoteAddr().String()
 
@@ -273,7 +308,9 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 		}
 	}
 
-	// db->client yönü için protokole uygun adaptörü seç (aynı PII motoru).
+	// db->client yönü için protokole uygun adaptörü seç. Motor hot-reload için
+	// atomik işaretçiden okunur (yeni bağlantı = güncel config).
+	eng := currentEngine.Load()
 	var binaryNext atomic.Bool // sadece MySQL: sonraki sonuç seti binary mi?
 	onFailOpen := func() { met.OnFailOpen() }
 	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen, met)

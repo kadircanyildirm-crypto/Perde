@@ -152,7 +152,7 @@ func (m *Metrics) writeProm(w http.ResponseWriter) {
 
 // Handler uç noktaları döndürür. token boş değilse /metrics, /api/stats ve / için
 // Bearer token veya ?token=... zorunludur (G-11). /healthz her zaman açıktır.
-func (m *Metrics) Handler(token string) http.Handler {
+func (m *Metrics) Handler(token string, onReload func()) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -178,6 +178,17 @@ func (m *Metrics) Handler(token string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.snap())
 	}))
+	// Yönetim API'si: config hot-reload (SIGHUP'a alternatif, cross-platform).
+	if onReload != nil {
+		mux.HandleFunc("/reload", auth(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "POST kullanın", http.StatusMethodNotAllowed)
+				return
+			}
+			onReload()
+			_, _ = w.Write([]byte("config yeniden yüklendi\n"))
+		}))
+	}
 	mux.HandleFunc("/", auth(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
