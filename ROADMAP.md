@@ -78,7 +78,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] YAML konfig + rol-tabanlı maskeleme (`VK_ROLE`).
 - [x] **3. adaptör PoC: MongoDB** (`internal/mongo`) — NoSQL/BSON, özyinelemeli, aynı motor (birim testli). Artık **3 protokol, 1 motor** (2 tam + 1 PoC — orijinal plan tamamlandı).
 - [x] Sunum slaytları (`docs/sunum.html`).
-- [ ] Extended/binary protocol · tam TLS sertifika yönetimi (üretim).
+- [x] **Binary/extended protokol (PostgreSQL):** text + binary formatlar uçtan uca doğrulandı (`faz_binary` — metin-tipi PII her iki formatta maskeleniyor).
+- [ ] MySQL prepared/binary satır formatı · tam TLS sertifika yönetimi (üretim) · hardening.
 
 ---
 

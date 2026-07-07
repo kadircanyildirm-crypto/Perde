@@ -200,8 +200,14 @@ CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
 
 - **TLS:** Şifreli bağlantılar şu an okunamaz; TLS-terminating mod (sertifika
   yönetimiyle) gelecek çalışmadır.
-- **Binary/extended protocol:** ORM'lerin kullandığı binary result format henüz
-  desteklenmez; bu durumda fail-open ile veri aynen geçer (maskelenmez).
+- **Binary/extended protocol:** PostgreSQL genişletilmiş protokol (prepared
+  statement) ve BINARY sonuç formatı, **metin-tipi PII kolonları için ÇALIŞIR** —
+  bu tiplerin (varchar/text/char) binary kodlaması string byte'larının kendisidir
+  ve maskeleme kolon adına göre yapıldığından format fark etmez. `faz_binary`
+  örneğiyle hem text (`simple_query`) hem binary (`query`) yolları uçtan uca
+  doğrulanmıştır. **Kalan boşluk:** MySQL prepared-statement (COM_STMT_EXECUTE)
+  binary satır formatı ve metin-DIŞI tiplerde saklanan PII — bunlar henüz
+  maskelenmez (fail-open ile bozulmadan geçer).
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
