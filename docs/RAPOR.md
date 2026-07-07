@@ -184,7 +184,12 @@ release/optimize derlemeli.
 gecikme** ekler (~+239µs vs ~+640µs) ve **~%23 daha yüksek throughput** sağlar.
 Muhtemel nedenler: Rust'ta çöp toplayıcı bulunmaması ve hot path'te daha az
 bellek tahsisi. İki dil de yüksek performanslıdır; fark, gecikmeye duyarlı,
-yüksek ölçekli senaryolarda önem kazanır. (Ayrıntı: `benchmarks/results.md`.)
+yüksek ölçekli senaryolarda önem kazanır.
+
+**Eşzamanlı yük (16 bağlantı):** Sonuç tutarlıdır ve daha belirgindir — Rust
+throughput'u doğrudan DB'ye çok yakın kalırken (~%9 ek yük) Go ~%27 düşer; Rust
+Go'dan ~%24 daha yüksek throughput ve ~%15 daha iyi p99 kuyruk gecikmesi sağlar.
+(Ayrıntı: `benchmarks/results.md`.)
 
 ---
 
@@ -197,8 +202,8 @@ yüksek ölçekli senaryolarda önem kazanır. (Ayrıntı: `benchmarks/results.m
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
-  karşılaştırma anlamlıdır. Eşzamanlı çok-bağlantılı throughput ve p99 kuyruk
-  gecikmesi ölçülmemiştir.
+  karşılaştırma anlamlıdır. Ölçümler tek ve 16-bağlantılı (eşzamanlı, p99 dahil)
+  senaryolarda yapılmıştır; bellek/CPU profili ise henüz alınmamıştır.
 - **Yanlış pozitif/negatif:** Değer taraması, checksum'lı güçlü sinyallere
   dayandırılarak yanlış pozitif azaltılmıştır; telefon değer-taramasından
   kasıtlı çıkarılmıştır.

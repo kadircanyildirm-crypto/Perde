@@ -1,11 +1,11 @@
-//! Basit gecikme/throughput benchmark istemcisi.
+//! Gecikme/throughput benchmark istemcisi — tek VEYA çok bağlantılı.
 //!
-//! Tek bağlantı üzerinden N adet SELECT çalıştırır ve süre/qps/ortalama gecikme
-//! ölçer. Aynı sorgu; hedef değiştirilerek doğrudan-DB, Go proxy ve Rust proxy
-//! kıyaslanır.
+//! VK_CONN eşzamanlı bağlantı açar; her biri ısınma sonrası VK_N sorgu çalıştırır.
+//! Tüm sorguların gecikmeleri toplanıp qps, p50 ve p99 hesaplanır. Aynı sorgu;
+//! hedef değiştirilerek doğrudan-DB, Go proxy ve Rust proxy kıyaslanır.
 //!
 //! Kullanım:
-//!   VK_TARGET=127.0.0.1:5432 VK_N=3000 cargo run --release --example bench
+//!   VK_TARGET=127.0.0.1:5432 VK_CONN=16 VK_N=500 cargo run --release --example bench
 
 use std::time::Instant;
 use tokio_postgres::NoTls;
@@ -15,32 +15,53 @@ const QUERY: &str = "SELECT full_name, tc_kimlik, credit_card, phone, email FROM
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target = std::env::var("VK_TARGET").unwrap_or_else(|_| "127.0.0.1:5432".to_string());
-    let n: u32 = std::env::var("VK_N").ok().and_then(|s| s.parse().ok()).unwrap_or(3000);
+    let conns: usize = env_num("VK_CONN", 1);
+    let per: u32 = env_num("VK_N", 3000);
     let (host, port) = target.split_once(':').unwrap_or(("127.0.0.1", "5432"));
     let conn_str =
         format!("host={host} port={port} user=demo password=demo dbname=demo sslmode=disable");
 
-    let (client, connection) = tokio_postgres::connect(&conn_str, NoTls).await?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-
-    // Isınma (bağlantı/plan cache).
-    for _ in 0..100 {
-        client.query(QUERY, &[]).await?;
-    }
-
     let start = Instant::now();
-    for _ in 0..n {
-        client.query(QUERY, &[]).await?;
+    let mut handles = Vec::with_capacity(conns);
+    for _ in 0..conns {
+        let cs = conn_str.clone();
+        handles.push(tokio::spawn(async move {
+            let (client, connection) = tokio_postgres::connect(&cs, NoTls).await.unwrap();
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            for _ in 0..20 {
+                client.query(QUERY, &[]).await.unwrap(); // ısınma
+            }
+            let mut lat = Vec::with_capacity(per as usize);
+            for _ in 0..per {
+                let t = Instant::now();
+                client.query(QUERY, &[]).await.unwrap();
+                lat.push(t.elapsed().as_micros() as u64);
+            }
+            lat
+        }));
     }
-    let elapsed = start.elapsed();
 
-    let secs = elapsed.as_secs_f64();
-    let qps = n as f64 / secs;
-    let avg_us = elapsed.as_micros() as f64 / n as f64;
+    let mut all: Vec<u64> = Vec::with_capacity(conns * per as usize);
+    for h in handles {
+        all.extend(h.await.unwrap());
+    }
+    let wall = start.elapsed();
+
+    all.sort_unstable();
+    let total = all.len();
+    let pct = |q: f64| all[(((total as f64) * q) as usize).min(total - 1)];
+    let qps = total as f64 / wall.as_secs_f64();
+
     println!(
-        "hedef={target:<16} sorgu={n} süre={secs:.3}s  qps={qps:.0}  ort_gecikme={avg_us:.1}µs",
+        "hedef={target:<16} conn={conns:<3} sorgu={total:<6} qps={qps:>6.0}  p50={:>5}µs  p99={:>6}µs",
+        pct(0.50),
+        pct(0.99),
     );
     Ok(())
+}
+
+fn env_num<T: std::str::FromStr>(key: &str, def: T) -> T {
+    std::env::var(key).ok().and_then(|s| s.parse().ok()).unwrap_or(def)
 }

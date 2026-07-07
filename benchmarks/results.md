@@ -33,9 +33,26 @@ GO      qps=464 / 465 / 474 / 479   (~2086-2156 µs)
 RUST    qps=578 / 582      (~1718-1731 µs)
 ```
 
+### Eşzamanlı yük (16 bağlantı, p99 dahil)
+16 eşzamanlı bağlantı, her biri 400 sorgu (toplam 6400), 2'şer koşu ortalaması:
+
+| Senaryo | qps (ort.) | p50 gecikme | p99 gecikme |
+|---|---:|---:|---:|
+| Doğrudan DB | ~3990 | ~3410 µs | ~8180 µs |
+| Go proxy | ~2926 | ~4720 µs | ~10220 µs |
+| Rust proxy | ~3623 | ~3790 µs | ~8680 µs |
+
+Eşzamanlı senaryoda da bulgu tutarlı ve hatta daha belirgin:
+- **Throughput:** Rust ~3623 qps, doğrudan DB'ye (~3990) çok yakın (~%9 ek yük);
+  Go ise ~2926 qps'e düşüyor (~%27 ek yük). Rust, Go'dan **~%24 daha yüksek** throughput.
+- **p99 kuyruk gecikmesi:** Rust ~8680µs vs Go ~10220µs — Rust **~%15 daha iyi**
+  kuyruk gecikmesi. Yük altında Go'nun GC ve zamanlayıcı ek yükü kuyruk gecikmesini
+  büyütüyor.
+
 ## Analiz
 - **Rust'ın proxy ek yükü, Go'nunkinin ~%37'si** (≈ +239 µs vs +640 µs) — yani
-  Rust, maskeleme için Go'dan **~2.7× daha az gecikme** ekliyor.
+  Rust, maskeleme için Go'dan **~2.7× daha az gecikme** ekliyor (tek bağlantı).
+- **Eşzamanlı yükte:** Rust throughput'ta ~%24 önde ve p99'da ~%15 daha iyi.
 - **Throughput'ta Rust, Go'dan ~%23 daha yüksek** (~580 vs ~470 qps).
 - Muhtemel nedenler: Rust'ta çöp toplayıcı (GC) yok ve hot path'te daha az tahsis;
   `tokio` async I/O ile düşük ek yük. Go'nun goroutine + GC modeli bu byte-yoğun
