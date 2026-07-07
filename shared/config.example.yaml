@@ -1,0 +1,30 @@
+# VeriKalkanı maskeleme konfigürasyonu (YAML)
+# Proxy'yi:  VK_CONFIG=shared/config.example.yaml [VK_ROLE=analyst] ./go/bin/proxy.exe
+#
+# column_rules: kolon adı -> PII türü (tc_kimlik, credit_card, phone, email, iban)
+# value_scan:   kolon kuralı olmayan değerlerde checksum'lı heuristik tarama
+# roles:        rol-tabanlı politika — her rol hangi türleri maskeler
+# default_role: VK_ROLE verilmediğinde kullanılacak rol
+
+value_scan: true
+
+column_rules:
+  tc_kimlik: tc_kimlik
+  tckn: tc_kimlik
+  credit_card: credit_card
+  kart_no: credit_card
+  phone: phone
+  telefon: phone
+  email: email
+  eposta: email
+  iban: iban
+
+roles:
+  developer:            # geliştirici: her şey maskeli
+    mask: [tc_kimlik, credit_card, phone, email, iban]
+  analyst:              # analist: telefon ve e-posta açık; kimlik/kart/iban maskeli
+    mask: [tc_kimlik, credit_card, iban]
+  admin:                # yönetici: hiçbir şey maskelenmez
+    mask: []
+
+default_role: developer

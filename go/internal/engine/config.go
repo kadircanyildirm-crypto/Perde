@@ -5,28 +5,81 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
-// Config, maskeleme kurallarının harici (JSON) gösterimidir. Böylece kurallar
-// koddan çıkarılır ve yeniden derlemeden değiştirilebilir.
+// Config, maskeleme kurallarının harici (JSON veya YAML) gösterimidir.
 type Config struct {
-	// ColumnRules: kolon adı -> PII türü ("tc_kimlik","credit_card","phone",
-	// "email","iban").
-	ColumnRules map[string]string `json:"column_rules"`
+	// ColumnRules: kolon adı -> PII türü.
+	ColumnRules map[string]string `json:"column_rules" yaml:"column_rules"`
 	// ValueScan: kolon kuralı olmayan değerlerde heuristik tarama açık mı?
-	ValueScan bool `json:"value_scan"`
+	ValueScan bool `json:"value_scan" yaml:"value_scan"`
+	// Roles: rol adı -> politika. Boşsa rol-tabanlı maskeleme kapalıdır
+	// (tüm tespit edilenler maskelenir).
+	Roles map[string]RolePolicy `json:"roles" yaml:"roles"`
+	// DefaultRole: VK_ROLE verilmediğinde kullanılacak rol.
+	DefaultRole string `json:"default_role" yaml:"default_role"`
 }
 
-// FromFile bir JSON konfig dosyasından motor kurar.
-func FromFile(path string) (*Engine, error) {
+// RolePolicy bir rolün hangi PII türlerini maskeleyeceğini belirtir.
+// Boş liste -> hiçbir şey maskelenmez (ör. admin).
+type RolePolicy struct {
+	Mask []string `json:"mask" yaml:"mask"`
+}
+
+// LoadConfig bir JSON veya YAML konfig dosyasını okur (uzantıya göre).
+func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var c Config
-	if err := json.Unmarshal(data, &c); err != nil {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+		err = yaml.Unmarshal(data, &c)
+	} else {
+		err = json.Unmarshal(data, &c)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("konfig ayrıştırma: %w", err)
 	}
+	return &c, nil
+}
+
+// EngineForRole, verilen rol için bir motor kurar. Rol boşsa DefaultRole
+// kullanılır. Config'de hiç rol tanımlı değilse rol yok sayılır ve tüm tespit
+// edilen türler maskelenir.
+func (c *Config) EngineForRole(role string) (*Engine, error) {
+	rules, err := c.buildRules()
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{columnRules: rules, valueScan: c.ValueScan}
+
+	if len(c.Roles) == 0 {
+		return e, nil // rol-tabanlı politika yok -> hepsini maskele
+	}
+	if role == "" {
+		role = c.DefaultRole
+	}
+	pol, ok := c.Roles[role]
+	if !ok {
+		return nil, fmt.Errorf("bilinmeyen rol: %q", role)
+	}
+	allowed := make(map[Kind]bool) // boş -> hiçbir şey maskelenmez (admin)
+	for _, ks := range pol.Mask {
+		k, err := parseKind(ks)
+		if err != nil {
+			return nil, fmt.Errorf("rol %q: %w", role, err)
+		}
+		allowed[k] = true
+	}
+	e.allowedMask = allowed
+	return e, nil
+}
+
+func (c *Config) buildRules() (map[string]Kind, error) {
 	rules := make(map[string]Kind, len(c.ColumnRules))
 	for col, kindStr := range c.ColumnRules {
 		k, err := parseKind(kindStr)
@@ -35,7 +88,17 @@ func FromFile(path string) (*Engine, error) {
 		}
 		rules[strings.ToLower(strings.TrimSpace(col))] = k
 	}
-	return &Engine{columnRules: rules, valueScan: c.ValueScan}, nil
+	return rules, nil
+}
+
+// FromFile bir konfig dosyasından (varsayılan rolle) motor kurar. Geriye dönük
+// uyumluluk için korunur.
+func FromFile(path string) (*Engine, error) {
+	c, err := LoadConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	return c.EngineForRole("")
 }
 
 func parseKind(s string) (Kind, error) {

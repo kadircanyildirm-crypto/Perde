@@ -46,12 +46,20 @@ func main() {
 	// VK_CONFIG verilmişse kurallar dosyadan yüklenir; yoksa varsayılan.
 	eng := engine.Default()
 	if cfgPath := os.Getenv("VK_CONFIG"); cfgPath != "" {
-		e, err := engine.FromFile(cfgPath)
+		c, err := engine.LoadConfig(cfgPath)
 		if err != nil {
 			log.Fatalf("konfig yükleme hatası (%s): %v", cfgPath, err)
 		}
+		role := os.Getenv("VK_ROLE")
+		e, err := c.EngineForRole(role)
+		if err != nil {
+			log.Fatalf("rol hatası: %v", err)
+		}
 		eng = e
-		log.Printf("    konfig yüklendi: %s", cfgPath)
+		if role == "" {
+			role = "(varsayılan)"
+		}
+		log.Printf("    konfig: %s · rol: %s", cfgPath, role)
 	}
 
 	// TLS-terminating mod (stretch): şifreli (sslmode=require) istemci

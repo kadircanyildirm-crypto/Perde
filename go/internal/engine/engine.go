@@ -13,6 +13,11 @@ type Engine struct {
 	// valueScan true ise, kolon kuralı olmayan değerler için güçlü doğrulayıcılarla
 	// heuristik tespit yapılır (beklenmedik kolonlardaki sızıntıları yakalar).
 	valueScan bool
+
+	// allowedMask nil ise TÜM tespit edilen türler maskelenir. Rol-tabanlı
+	// politikada ise yalnızca bu kümedeki türler maskelenir (ör. admin -> boş
+	// küme -> hiçbir şey maskelenmez; analist -> {tc, kart}).
+	allowedMask map[Kind]bool
 }
 
 // Default varsayılan kolon kurallarıyla, değer taraması açık bir motor döndürür.
@@ -64,6 +69,10 @@ func (e *Engine) scanValue(v string) Kind {
 func (e *Engine) Mask(column, value string) (string, bool) {
 	k := e.Classify(column, value)
 	if k == KindNone {
+		return value, false
+	}
+	// Rol politikası bu türü maskelemiyorsa dokunma.
+	if e.allowedMask != nil && !e.allowedMask[k] {
 		return value, false
 	}
 	masked := maskFor(k, value)

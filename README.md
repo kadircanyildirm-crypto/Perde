@@ -48,7 +48,8 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 | `VK_PROTO` | `postgres` | `postgres` veya `mysql` |
 | `VK_LISTEN` | `127.0.0.1:6432` | Proxy'nin dinlediği adres |
 | `VK_UPSTREAM` | `127.0.0.1:5432` | Gerçek veritabanı adresi |
-| `VK_CONFIG` | — | JSON kural dosyası ([örnek](./shared/config.example.json)) |
+| `VK_CONFIG` | — | JSON/YAML kural dosyası ([JSON](./shared/config.example.json) · [YAML](./shared/config.example.yaml)) |
+| `VK_ROLE` | — | Rol-tabanlı maskeleme (ör. `analyst`, `admin`) — config'deki role bağlı |
 | `VK_TLS` | — | `1` ise TLS-terminating mod (PostgreSQL) |
 | `VK_QUIET` | — | `1` ise satır-başı loglamayı kapatır |
 

@@ -44,3 +44,58 @@ func mustWrite(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// TestRolesYAML YAML ayrıştırmayı ve rol-tabanlı maskelemeyi doğrular.
+func TestRolesYAML(t *testing.T) {
+	dir := t.TempDir()
+	yml := filepath.Join(dir, "cfg.yaml")
+	mustWrite(t, yml, `
+value_scan: true
+column_rules:
+  tc_kimlik: tc_kimlik
+  phone: phone
+roles:
+  analyst:
+    mask: [tc_kimlik]
+  admin:
+    mask: []
+default_role: analyst
+`)
+
+	c, err := LoadConfig(yml)
+	if err != nil {
+		t.Fatalf("LoadConfig(yaml): %v", err)
+	}
+
+	// analyst: TC maskeli, telefon açık.
+	a, err := c.EngineForRole("analyst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.Mask("tc_kimlik", "12345678901"); !ok {
+		t.Error("analyst TC'yi maskelemeli")
+	}
+	if _, ok := a.Mask("phone", "5551234567"); ok {
+		t.Error("analyst telefonu maskelememeli")
+	}
+
+	// admin: hiçbir şey maskelenmez.
+	ad, err := c.EngineForRole("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ad.Mask("tc_kimlik", "12345678901"); ok {
+		t.Error("admin hiçbir şeyi maskelememeli")
+	}
+
+	// Boş rol -> default_role (analyst).
+	d, _ := c.EngineForRole("")
+	if _, ok := d.Mask("phone", "5551234567"); ok {
+		t.Error("default(analyst) telefonu maskelememeli")
+	}
+
+	// Bilinmeyen rol -> hata.
+	if _, err := c.EngineForRole("hacker"); err == nil {
+		t.Error("bilinmeyen rol hata vermeliydi")
+	}
+}
