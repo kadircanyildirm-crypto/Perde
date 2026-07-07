@@ -1,50 +1,72 @@
 # VeriKalkanı 🛡️
 
-**Şeffaf L7 Veritabanı PII Maskeleme Proxy'si** — Uygulama ile veritabanı arasına görünmez biçimde oturur; sonuç setlerindeki hassas verileri (TC Kimlik, kredi kartı, telefon, e-posta, IBAN) gerçek zamanlı maskeler.
+**Şeffaf L7 Veritabanı PII Maskeleme Proxy'si** — Uygulama ile veritabanı arasına görünmez biçimde oturur; sonuç setlerindeki hassas verileri (TC Kimlik, kredi kartı, telefon, e-posta, IBAN) gerçek zamanlı maskeler. Uygulama açık veri çektiğini sanır, eline maskeli veri geçer.
 
-> Go ve Rust'ta karşılaştırmalı olarak geliştirilmektedir. Detaylı plan: [ROADMAP.md](./ROADMAP.md)
+> Go ve Rust'ta **karşılaştırmalı** geliştirilmiştir. Plan: [ROADMAP.md](./ROADMAP.md) · Rapor: [docs/RAPOR.md](./docs/RAPOR.md) · Benchmark: [benchmarks/results.md](./benchmarks/results.md)
 
 ---
 
 ## Durum
 
-| Bileşen | Durum |
+| Yetenek | Durum |
 |---|---|
-| Rust — şeffaf TCP proxy (Faz 1) | ✅ Çalışıyor |
-| PostgreSQL protokol parse (Faz 2) | ⬜ Sırada |
-| PII motoru (Faz 3) | ⬜ |
-| Go implementasyonu | ⬜ (Go kurulacak) |
+| Şeffaf TCP proxy (Go + Rust) | ✅ |
+| PostgreSQL adaptörü + maskeleme | ✅ |
+| MySQL adaptörü + maskeleme | ✅ |
+| PII motoru (TC/Luhn/IBAN/e-posta/telefon) + testler | ✅ |
+| Go vs Rust benchmark | ✅ (Rust ~2.7× daha az ek yük) |
+| Harici konfig (`VK_CONFIG`, JSON) | ✅ |
+| **TLS-terminating mod** (`VK_TLS=1`) | ✅ |
 
 ---
 
 ## Hızlı Başlangıç
 
-### 1. Test veritabanlarını ayağa kaldır (Docker)
+### 1. Test veritabanları (Docker)
 ```bash
 docker compose up -d
-# PostgreSQL :5432  ·  MySQL :3306  ·  demo/demo, veritabanı: demo
-```
-Seed veri: `customers` tablosu, sahte PII içeren birkaç satır.
-
-### 2. Rust proxy'sini derle ve çalıştır
-```bash
-cd rust
-cargo run
-# Varsayılan: 127.0.0.1:6432 dinler -> 127.0.0.1:5432'ye (PostgreSQL) iletir
-```
-Farklı port/hedef için:
-```bash
-VK_LISTEN=127.0.0.1:6432 VK_UPSTREAM=127.0.0.1:5432 cargo run
+# PostgreSQL :5432 · MySQL :3306 · demo/demo, veritabanı: demo
 ```
 
-### 3. Proxy üzerinden bağlan ve test et
+### 2. Derle
 ```bash
-# Not: MVP şifresiz bağlantıda çalışır -> sslmode=disable
-psql "host=127.0.0.1 port=6432 user=demo password=demo dbname=demo sslmode=disable"
-
-demo=> SELECT full_name, tc_kimlik, credit_card, phone FROM customers;
+cd go && go build -o bin/proxy.exe ./cmd/proxy          # Go proxy + istemciler
+cargo build --release --manifest-path rust/Cargo.toml   # Rust proxy
 ```
-Şu an proxy sadece **şeffaf geçiş** yapıyor (Faz 1) — veriyi aynen görürsün. Maskeleme Faz 3–4'te devreye girecek.
+
+### 3. Demo (öncesi/sonrası, iki DB)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
+```
+
+---
+
+## Çalışma Modları (ortam değişkenleri)
+
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `VK_PROTO` | `postgres` | `postgres` veya `mysql` |
+| `VK_LISTEN` | `127.0.0.1:6432` | Proxy'nin dinlediği adres |
+| `VK_UPSTREAM` | `127.0.0.1:5432` | Gerçek veritabanı adresi |
+| `VK_CONFIG` | — | JSON kural dosyası ([örnek](./shared/config.example.json)) |
+| `VK_TLS` | — | `1` ise TLS-terminating mod (PostgreSQL) |
+| `VK_QUIET` | — | `1` ise satır-başı loglamayı kapatır |
+
+```bash
+# PostgreSQL (varsayılan)
+./go/bin/proxy.exe
+
+# MySQL
+VK_PROTO=mysql VK_LISTEN=127.0.0.1:6433 VK_UPSTREAM=127.0.0.1:3306 ./go/bin/proxy.exe
+
+# TLS (şifreli istemci -> sslmode=require)
+VK_TLS=1 ./go/bin/proxy.exe
+
+# Rust proxy (PostgreSQL veri düzlemi)
+./rust/target/release/verikalkani.exe
+```
+
+Test istemcileri: `cargo run --example faz1_test` (PG), `cargo run --example faz_tls` (PG+TLS), `go run ./cmd/mysqltest` (MySQL). Hepsi `VK_TARGET=host:port` ile hedeflenir.
 
 ---
 
@@ -53,11 +75,13 @@ demo=> SELECT full_name, tc_kimlik, credit_card, phone FROM customers;
 ```
 [Uygulama] → [VeriKalkanı Proxy] → [Veritabanı]
                   │
-    ┌─────────────┴──────────────┐
-    │ Protokol Adaptörleri (PG/MySQL) │  ← DB'ye özgü
-    ├────────────────────────────┤
-    │ Çekirdek PII Motoru         │  ← DB'den bağımsız
-    └────────────────────────────┘
+    ┌─────────────┴───────────────────┐
+    │ Protokol Adaptörleri (PG / MySQL)│  ← DB'ye özgü (pgproto, myproto)
+    ├──────────────────────────────────┤
+    │ Çekirdek PII Motoru (engine)     │  ← DB'den bağımsız, tek motor
+    └──────────────────────────────────┘
 ```
 
-Ayrıntı için [ROADMAP.md](./ROADMAP.md).
+**Correctness ilkeleri:** aynı-uzunlukta maske (paket bozulmaz) · fail-open (emin değilsen dokunma) · sadece sonuç setine dokun.
+
+Ayrıntı: [ROADMAP.md](./ROADMAP.md) · [docs/RAPOR.md](./docs/RAPOR.md)

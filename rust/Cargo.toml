@@ -14,3 +14,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 [dev-dependencies]
 # Faz 1 uçtan uca testi için gerçek bir PostgreSQL istemcisi
 tokio-postgres = "0.7"
+# TLS testi (sslmode=require) için
+native-tls = "0.2"
+postgres-native-tls = "0.5"

@@ -13,6 +13,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"fmt"
 	"io"
 	"log"
@@ -53,6 +54,18 @@ func main() {
 		log.Printf("    konfig yüklendi: %s", cfgPath)
 	}
 
+	// TLS-terminating mod (stretch): şifreli (sslmode=require) istemci
+	// bağlantılarını da çözüp maskele. Sadece PostgreSQL için.
+	var tlsCfg *tls.Config
+	if os.Getenv("VK_TLS") != "" {
+		var terr error
+		tlsCfg, terr = selfSignedTLS()
+		if terr != nil {
+			log.Fatalf("TLS sertifika üretimi: %v", terr)
+		}
+		log.Printf("    TLS-terminating mod AKTİF (kendinden imzalı sertifika)")
+	}
+
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		log.Fatalf("dinleme hatası: %v", err)
@@ -60,7 +73,7 @@ func main() {
 	defer ln.Close()
 
 	log.Printf("🛡️  VeriKalkanı (Go, %s) dinliyor: %s -> %s", proto, listenAddr, upstreamAddr)
-	log.Printf("    FAZ 5: PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)")
+	log.Printf("    PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)")
 
 	for {
 		client, err := ln.Accept()
@@ -68,23 +81,33 @@ func main() {
 			log.Printf("accept hatası: %v", err)
 			continue
 		}
-		go handleConnection(client, upstreamAddr, proto, eng)
+		go handleConnection(client, upstreamAddr, proto, eng, tlsCfg)
 	}
 }
 
-func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine) {
-	defer client.Close()
+func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine, tlsCfg *tls.Config) {
+	defer func() { _ = client.Close() }()
+	peer := client.RemoteAddr().String()
+	setNoDelay(client)
+
+	// PostgreSQL + TLS: SSLRequest'i karşıla, gerekirse bağlantıyı TLS'e yükselt.
+	// Yükseltme sonrası akış çözülmüş (decrypted) olur; maskeleme normal işler.
+	if tlsCfg != nil && proto == "postgres" {
+		up, err := maybeUpgradeTLS(client, tlsCfg)
+		if err != nil {
+			log.Printf("✗ TLS/SSLRequest hatası (%s): %v", peer, err)
+			return
+		}
+		client = up
+	}
 
 	server, err := net.Dial("tcp", upstreamAddr)
 	if err != nil {
-		log.Printf("✗ upstream bağlantı hatası (%s): %v", client.RemoteAddr(), err)
+		log.Printf("✗ upstream bağlantı hatası (%s): %v", peer, err)
 		return
 	}
 	defer server.Close()
-
-	setNoDelay(client)
 	setNoDelay(server)
-	peer := client.RemoteAddr().String()
 
 	onRow := func(cols []string, vals []string, masked bool) {
 		tag := "açık"
@@ -180,9 +203,11 @@ func setNoDelay(c net.Conn) {
 	}
 }
 
+// halfCloseWrite yazma yönünü kapatır. TCP, TLS ve sarmalayıcı bağlantıların
+// hepsi CloseWrite() sağlar; arayüzle genel biçimde ele alınır.
 func halfCloseWrite(c net.Conn) {
-	if tc, ok := c.(*net.TCPConn); ok {
-		_ = tc.CloseWrite()
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
 	}
 }
 

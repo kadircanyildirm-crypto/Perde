@@ -72,8 +72,9 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] Demo script'i (`scripts/demo.ps1`) — iki DB için öncesi/sonrası.
 - [x] pgproto + myproto + config birim testleri (kısmi-paket tamponlama dahil).
 
-### 🌟 Stretch — Zaman kalırsa
-- [ ] TLS-terminating mod · Extended/binary protocol · 3. adaptör PoC · Web izleme paneli.
+### 🌟 Stretch
+- [x] **TLS-terminating mod** — şifreli (sslmode=require) bağlantılar da maskeleniyor (`VK_TLS=1`).
+- [ ] Extended/binary protocol · 3. adaptör PoC · Web izleme paneli · eşzamanlı throughput/p99.
 
 ---
 
@@ -150,7 +151,7 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
       ~%23 daha yüksek throughput (~580 vs ~470 qps). Detay + sınırlamalar raporda.
 - [ ] Bellek/CPU profili ve grafikler (rapor için).
 - [ ] Eşzamanlı çok-bağlantılı throughput + p99 ölçümü.
-- [ ] Stretch: TLS, binary format, 3. adaptör PoC.
+- [x] Stretch: **TLS-terminating mod** (`VK_TLS=1`) — uçtan uca doğrulandı.
 - 📦 **Çıktı:** ✅ Karşılaştırmalı benchmark raporu (`benchmarks/results.md`).
 
 ### FAZ 7 — Dokümantasyon, Rapor & Demo · Hafta 14–16 · ✅ (taslak)
