@@ -2,7 +2,7 @@
 
 **Şeffaf L7 Veritabanı PII Maskeleme Proxy'si** — Uygulama ile veritabanı arasına görünmez biçimde oturur; sonuç setlerindeki hassas verileri (TC Kimlik, kredi kartı, telefon, e-posta, IBAN) gerçek zamanlı maskeler. Uygulama açık veri çektiğini sanır, eline maskeli veri geçer.
 
-> Go ve Rust'ta **karşılaştırmalı** geliştirilmiştir. Plan: [ROADMAP.md](./ROADMAP.md) · Rapor: [docs/RAPOR.md](./docs/RAPOR.md) · Benchmark: [benchmarks/results.md](./benchmarks/results.md)
+> Go ve Rust'ta **karşılaştırmalı** geliştirilmiştir. Plan: [ROADMAP.md](./ROADMAP.md) · Rapor: [docs/RAPOR.md](./docs/RAPOR.md) · Benchmark: [benchmarks/results.md](./benchmarks/results.md) · Güvenlik: [docs/GUVENLIK.md](./docs/GUVENLIK.md)
 
 ---
 
