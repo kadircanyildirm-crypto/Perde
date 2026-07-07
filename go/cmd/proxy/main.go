@@ -217,6 +217,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 		}
 	}()
 
+	met.OnConnOpen() // aktif bağlantı sayacı (kapanışta OnConnClose azaltır)
 	setNoDelay(client)
 
 	// PostgreSQL + TLS: SSLRequest'i karşıla, gerekirse bağlantıyı TLS'e yükselt.
@@ -275,7 +276,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	// db->client yönü için protokole uygun adaptörü seç (aynı PII motoru).
 	var binaryNext atomic.Bool // sadece MySQL: sonraki sonuç seti binary mi?
 	onFailOpen := func() { met.OnFailOpen() }
-	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen)
+	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen, met)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -296,7 +297,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	// db -> client: adaptör üzerinden maskeleyerek ilet.
 	go func() {
 		defer wg.Done()
-		s2c, _ = pipeThroughProcessor(server, proc)
+		s2c, _ = pipeThroughProcessor(server, proc, met)
 		halfCloseWrite(client)
 	}()
 
@@ -307,23 +308,37 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
-	onRow func(cols []string, vals []string, maskedCount int), binaryNext *atomic.Bool, onFailOpen func()) streamProc {
+	onRow func(cols []string, vals []string, maskedCount int), binaryNext *atomic.Bool,
+	onFailOpen func(), met *metrics.Metrics) streamProc {
 
-	// OnRow her zaman bağlanır (metrik + loglama onRow içinde ele alınır).
 	switch proto {
 	case "mysql":
-		// MySQL kolon tipini kolayca bilmediğimizden değerin tüm-rakam olup
-		// olmamasına göre tip-güvenli maske (sayısalsa rakam maskesi).
+		// MySQL kolon tipini bilmediğimizden değer tüm-rakamsa rakam maskesi (heuristik).
 		mysqlMask := func(col, val string) (string, bool) {
-			return eng.MaskStyled(col, val, engine.IsAllDigits(val))
+			m, ok, k := eng.MaskStyledK(col, val, engine.IsAllDigits(val))
+			if ok {
+				met.OnKind(string(k))
+			}
+			return m, ok
 		}
 		return &myproto.Processor{Out: out, Mask: mysqlMask, OnRow: onRow, BinaryNext: binaryNext, Strict: strict, OnFailOpen: onFailOpen}
 	case "mongo": // PoC: BSON string alanlarını maskeler (hep metin -> tip-güvenli)
-		return &mongo.Processor{Out: out, Mask: eng.Mask, Strict: strict, OnFailOpen: onFailOpen}
+		mongoMask := func(col, val string) (string, bool) {
+			m, ok, k := eng.MaskStyledK(col, val, false)
+			if ok {
+				met.OnKind(string(k))
+			}
+			return m, ok
+		}
+		return &mongo.Processor{Out: out, Mask: mongoMask, Strict: strict, OnFailOpen: onFailOpen}
 	default: // postgres
 		// PostgreSQL kolon tip OID'ini bildiğinden tip-farkında maske (kesin).
 		pgMaskTyped := func(col, val string, numeric bool) (string, bool) {
-			return eng.MaskStyled(col, val, numeric)
+			m, ok, k := eng.MaskStyledK(col, val, numeric)
+			if ok {
+				met.OnKind(string(k))
+			}
+			return m, ok
 		}
 		return &pgproto.Processor{Out: out, Mask: eng.Mask, MaskTyped: pgMaskTyped, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
 	}
@@ -331,14 +346,17 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 
 // pipeThroughProcessor src'den okur ve her parçayı adaptöre besler; adaptör
 // işlenmiş (maskelenmiş) byte'ları kendi Out'una (client) yazar.
-func pipeThroughProcessor(src io.Reader, proc streamProc) (int64, error) {
+func pipeThroughProcessor(src io.Reader, proc streamProc, met *metrics.Metrics) (int64, error) {
 	buf := make([]byte, 32*1024)
 	var total int64
 	for {
 		n, rerr := src.Read(buf)
 		if n > 0 {
 			total += int64(n)
-			if err := proc.Feed(buf[:n]); err != nil {
+			t0 := time.Now()
+			err := proc.Feed(buf[:n]) // maskeleme işleme süresi -> latency metriği
+			met.AddProcessNanos(time.Since(t0).Nanoseconds())
+			if err != nil {
 				return total, err
 			}
 		}

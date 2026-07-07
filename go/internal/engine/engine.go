@@ -78,13 +78,19 @@ func (e *Engine) Mask(column, value string) (string, bool) {
 // maske rakamla ('0') yapılır → maskeli değer geçerli bir sayı olarak kalır ve
 // istemci sürücüsü type-casting hatası vermez. Aksi halde '*' kullanılır.
 func (e *Engine) MaskStyled(column, value string, numericSafe bool) (string, bool) {
+	m, ok, _ := e.MaskStyledK(column, value, numericSafe)
+	return m, ok
+}
+
+// MaskStyledK, MaskStyled ile aynıdır ama tespit edilen PII türünü de döndürür
+// (per-kind metrik sayımı için).
+func (e *Engine) MaskStyledK(column, value string, numericSafe bool) (string, bool, Kind) {
 	k := e.Classify(column, value)
 	if k == KindNone {
-		return value, false
+		return value, false, KindNone
 	}
-	// Rol politikası bu türü maskelemiyorsa dokunma.
 	if e.allowedMask != nil && !e.allowedMask[k] {
-		return value, false
+		return value, false, KindNone
 	}
 	mb := byte('*')
 	if numericSafe {
@@ -92,7 +98,7 @@ func (e *Engine) MaskStyled(column, value string, numericSafe bool) (string, boo
 	}
 	masked := maskFor(k, value, mb)
 	if len(masked) != len(value) {
-		return value, false // uzunluk korunmadı -> dokunma
+		return value, false, KindNone
 	}
-	return masked, true
+	return masked, true, k
 }

@@ -62,7 +62,8 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 | `VK_LOG_VALUES` | — | `1` ise satır loglarında ham değerler (güvensiz; varsayılan kapalı) |
 | `VK_QUIET` | — | `1` ise satır-başı loglamayı kapatır |
 
-> **Canlı panel:** `VK_METRICS=127.0.0.1:19091 ./go/bin/proxy.exe` → tarayıcıda `http://127.0.0.1:19091` (bağlantı, maskelenen satır/değer, byte sayaçları; 1 sn'de bir güncellenir). JSON: `/metrics`.
+> **İzleme:** `VK_METRICS=127.0.0.1:19091 ./go/bin/proxy.exe` →
+> `/` canlı HTML panel · `/metrics` **Prometheus** (Grafana scrape: per-kind PII, aktif bağlantı, latency) · `/api/stats` JSON · `/healthz` sağlık. `VK_METRICS_TOKEN` ile korunur.
 
 ```bash
 # PostgreSQL (varsayılan)
