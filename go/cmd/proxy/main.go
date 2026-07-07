@@ -25,6 +25,9 @@ import (
 	"verikalkani/internal/pgproto"
 )
 
+// quiet true ise satır-başı loglama kapatılır (benchmark için adil ölçüm).
+var quiet = os.Getenv("VK_QUIET") != ""
+
 func main() {
 	listenAddr := getenv("VK_LISTEN", "127.0.0.1:6432")
 	upstreamAddr := getenv("VK_UPSTREAM", "127.0.0.1:5432")
@@ -70,13 +73,15 @@ func handleConnection(client net.Conn, upstreamAddr string, eng *engine.Engine) 
 	proc := &pgproto.Processor{
 		Out:  client,
 		Mask: eng.Mask,
-		OnRow: func(cols []string, vals []string, masked bool) {
+	}
+	if !quiet {
+		proc.OnRow = func(cols []string, vals []string, masked bool) {
 			tag := "açık"
 			if masked {
 				tag = "MASKELENDİ"
 			}
 			log.Printf("[pg %s] %s «%s»", tag, peer, formatRow(cols, vals))
-		},
+		}
 	}
 
 	var wg sync.WaitGroup

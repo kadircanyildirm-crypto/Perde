@@ -114,8 +114,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **(Go)** `RowDescription`'dan kolon adları; `DataRow`'dan değerler (text format).
 - [x] **(Go)** Mesaj çerçeveleme + TCP segmentleri arası tampon (`Framer.Feed`).
 - [x] **(Go) Doğrulama:** Sonuç kolon+değerleri loglandı; iletim byte-identik (1163 B), veri bozulmadı.
-- [ ] **(Rust)** Aynı parser — benchmark aşamasında (Faz 6).
-- 📦 **Çıktı:** ✅ Sonuç setlerini "gören" ama dokunmayan proxy (Go).
+- [x] **(Rust)** Aynı parser + maskeleme portu (`rust/src/pgproto.rs`) — Faz 6'da tamamlandı, parite doğrulandı.
+- 📦 **Çıktı:** ✅ Sonuç setlerini "gören" ama dokunmayan proxy (Go + Rust).
 
 ### FAZ 3 — Çekirdek PII Motoru (DB-agnostic) · Hafta 6–8 · ✅ (Go)
 - [x] Arayüz: `Mask(kolon adı, değer)` → `(maskeli değer, maskelendi mi?)` — `internal/engine`.
@@ -137,11 +137,15 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [ ] Go'da MySQL adaptörü (eklenti mimarisini kanıtlar).
 - 📦 **Çıktı:** Go tarafı tam ürün (2 DB, 1 motor).
 
-### FAZ 6 — Rust Veri Düzlemi + Benchmark · Hafta 12–14
-- [ ] Rust'ta PostgreSQL parse + maskeleme (Go ile aynı özellik seti).
-- [ ] **Go vs Rust benchmark:** latency, throughput, bellek, CPU grafikleri.
+### FAZ 6 — Rust Veri Düzlemi + Benchmark · Hafta 12–14 · 🔄 devam
+- [x] Rust'ta PostgreSQL parse + maskeleme (`rust/src/{engine,pgproto}.rs`) — Go ile aynı özellik seti, PII motoru portu, birim testleri 6/6 geçti, uçtan uca parite doğrulandı (aynı maskeli çıktı).
+- [x] **Go vs Rust benchmark:** gecikme/throughput ölçüldü (`benchmarks/results.md`).
+      **Sonuç:** Rust proxy ek yükü ~+239µs, Go ~+640µs → Rust ~2.7× daha az gecikme,
+      ~%23 daha yüksek throughput (~580 vs ~470 qps). Detay + sınırlamalar raporda.
+- [ ] Bellek/CPU profili ve grafikler (rapor için).
+- [ ] Eşzamanlı çok-bağlantılı throughput + p99 ölçümü.
 - [ ] Stretch: TLS, binary format, 3. adaptör PoC.
-- 📦 **Çıktı:** Karşılaştırmalı benchmark raporu.
+- 📦 **Çıktı:** ✅ Karşılaştırmalı benchmark raporu (`benchmarks/results.md`).
 
 ### FAZ 7 — Dokümantasyon, Rapor & Demo · Hafta 14–16
 - [ ] Mimari dokümanı + diyagramlar + Go vs Rust analizi.

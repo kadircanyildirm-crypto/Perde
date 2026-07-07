@@ -1,70 +1,102 @@
 //! VeriKalkanı — Şeffaf L7 Veritabanı Proxy'si (Rust veri düzlemi)
 //!
-//! FAZ 1: Şeffaf geçiş. Proxy, client ile veritabanı arasında oturur ve
-//! byte'ları iki yönde AYNEN kopyalar. Henüz protokol parse'ı veya maskeleme
-//! yoktur — amaç, uygulamanın "fark etmeden" proxy üzerinden çalışabildiğini
-//! kanıtlamak.
+//! FAZ 1: Şeffaf geçiş.
+//! FAZ 4: db->client yönünü PostgreSQL protokolüne göre parse edip DataRow
+//!        içindeki hassas verileri YERİNDE (aynı byte uzunluğunda) maskeler.
+//!        Uygulama açık veri çektiğini sanır ama eline maskeli veri geçer.
 //!
-//! Sonraki fazlar:
-//!   FAZ 2: PostgreSQL mesajlarını parse et (RowDescription, DataRow).
-//!   FAZ 3: PII motorunu ekle (TC/Luhn/telefon/e-posta/IBAN).
-//!   FAZ 4: DataRow içindeki hassas değerleri maskele.
+//! Bu, Go implementasyonunun birebir eşdeğeridir (karşılaştırma için).
 //!
 //! Çalıştırma:
-//!   cargo run
-//!   VK_LISTEN=127.0.0.1:6432 VK_UPSTREAM=127.0.0.1:5432 cargo run
+//!   cargo run --release
+//!   VK_LISTEN=127.0.0.1:6432 VK_UPSTREAM=127.0.0.1:5432 cargo run --release
 
+mod engine;
+mod pgproto;
+
+use engine::Engine;
+use pgproto::Processor;
 use std::env;
-use tokio::io::copy_bidirectional;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Yapılandırma: ortam değişkenlerinden, makul varsayılanlarla.
-    // Proxy 6432'yi dinler, PostgreSQL'in varsayılan portu 5432'ye iletir.
-    let listen_addr = env::var("VK_LISTEN").unwrap_or_else(|_| "127.0.0.1:6432".to_string());
-    let upstream_addr = env::var("VK_UPSTREAM").unwrap_or_else(|_| "127.0.0.1:5432".to_string());
+    let listen = env::var("VK_LISTEN").unwrap_or_else(|_| "127.0.0.1:6432".to_string());
+    let upstream = env::var("VK_UPSTREAM").unwrap_or_else(|_| "127.0.0.1:5432".to_string());
 
-    let listener = TcpListener::bind(&listen_addr).await?;
-    println!("🛡️  VeriKalkanı (şeffaf mod) dinliyor: {listen_addr}  ->  {upstream_addr}");
-    println!("    (FAZ 1: maskeleme yok, sadece geçiş)");
+    // PII motoru (salt okunur -> Arc ile tüm bağlantılarda paylaşılır).
+    let engine = Arc::new(Engine::new());
+
+    let listener = TcpListener::bind(&listen).await?;
+    println!("🛡️  VeriKalkanı (Rust) dinliyor: {listen}  ->  {upstream}");
+    println!("    FAZ 4: PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)");
 
     loop {
-        // Her yeni client bağlantısını kabul et.
         let (client, peer) = listener.accept().await?;
-        let upstream_addr = upstream_addr.clone();
-
-        // Her bağlantıyı ayrı bir görevde (task) yönet — eşzamanlılık.
+        let upstream = upstream.clone();
+        let engine = engine.clone();
         tokio::spawn(async move {
-            match handle_connection(client, &upstream_addr).await {
-                Ok((c2s, s2c)) => {
-                    println!("↔  {peer} kapandı  (client→db: {c2s} B, db→client: {s2c} B)");
-                }
-                Err(e) => {
-                    eprintln!("✗  {peer} bağlantı hatası: {e}");
-                }
+            if let Err(e) = handle(client, &upstream, engine, peer).await {
+                eprintln!("✗ {peer}: {e}");
             }
         });
     }
 }
 
-/// Tek bir client bağlantısını yönetir: veritabanına bağlanır ve iki yönlü
-/// byte akışını şeffaf biçimde kopyalar.
-///
-/// Döner: (client→db bayt sayısı, db→client bayt sayısı)
-async fn handle_connection(
-    mut client: TcpStream,
-    upstream_addr: &str,
-) -> std::io::Result<(u64, u64)> {
-    // Gerçek veritabanına bağlan.
-    let mut server = TcpStream::connect(upstream_addr).await?;
+async fn handle(
+    client: TcpStream,
+    upstream: &str,
+    engine: Arc<Engine>,
+    peer: std::net::SocketAddr,
+) -> std::io::Result<()> {
+    let server = TcpStream::connect(upstream).await?;
+    client.set_nodelay(true).ok();
+    server.set_nodelay(true).ok();
 
-    // Nagle algoritmasını kapat — proxy'de düşük latency için önemli.
-    let _ = client.set_nodelay(true);
-    let _ = server.set_nodelay(true);
+    let (mut cr, mut cw) = client.into_split();
+    let (mut sr, mut sw) = server.into_split();
 
-    // Şeffaf geçiş: her iki yönde byte'ları aynen kopyala.
-    // FAZ 4'te bu fonksiyon, db→client yönündeki akışı parse edip maskeleyen
-    // özel bir kopyalama mantığıyla değiştirilecek.
-    copy_bidirectional(&mut client, &mut server).await
+    // client -> db: şeffaf kopya (ayrı görevde).
+    let c2s = tokio::spawn(async move {
+        let r = tokio::io::copy(&mut cr, &mut sw).await;
+        let _ = sw.shutdown().await;
+        r.unwrap_or(0)
+    });
+
+    // db -> client: parse + maskele + ilet.
+    let s2c = pipe_mask(&mut sr, &mut cw, &engine).await.unwrap_or(0);
+    let c2s = c2s.await.unwrap_or(0);
+
+    println!("↔  {peer} kapandı (client→db: {c2s} B, db→client: {s2c} B)");
+    Ok(())
+}
+
+/// src'den okur, Processor ile maskeleyip dst'ye yazar. Döner: okunan toplam byte.
+async fn pipe_mask(
+    src: &mut tokio::net::tcp::OwnedReadHalf,
+    dst: &mut tokio::net::tcp::OwnedWriteHalf,
+    engine: &Engine,
+) -> std::io::Result<u64> {
+    let mut proc = Processor::new(engine);
+    let mut buf = vec![0u8; 32 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            let rest = proc.flush();
+            if !rest.is_empty() {
+                dst.write_all(&rest).await?;
+            }
+            break;
+        }
+        total += n as u64;
+        let out = proc.feed(&buf[..n]);
+        if !out.is_empty() {
+            dst.write_all(&out).await?;
+        }
+    }
+    dst.shutdown().await.ok();
+    Ok(total)
 }
