@@ -17,9 +17,15 @@
 package myproto
 
 import (
+	"errors"
 	"io"
 	"sync/atomic"
 )
+
+// maxMsgLen tek bir paket için üst sınır (G-06: bellek DoS önleme).
+const maxMsgLen = 16 << 20
+
+var errMsgTooLarge = errors.New("myproto: paket boyutu sınırı aşıldı")
 
 // MaskFunc verilen kolon+değer için maskeli değeri döndürür (aynı byte uzunluğu).
 type MaskFunc func(column, value string) (string, bool)
@@ -61,10 +67,8 @@ func (p *Processor) Feed(chunk []byte) error {
 		}
 		plen := int(p.buf[0]) | int(p.buf[1])<<8 | int(p.buf[2])<<16
 		total := 4 + plen
-		if plen > 64<<20 { // anlamsız -> fail-open
-			err := p.write(p.buf)
-			p.buf = nil
-			return err
+		if plen > maxMsgLen { // G-06: aşırı büyük paket -> bağlantıyı kapat
+			return errMsgTooLarge
 		}
 		if len(p.buf) < total {
 			return nil // kısmi paket

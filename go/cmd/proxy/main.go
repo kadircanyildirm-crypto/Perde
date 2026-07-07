@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,42 @@ var quiet = os.Getenv("VK_QUIET") != ""
 // logValues true ise satır loglarında ham değerler gösterilir. G-12 gereği
 // VARSAYILAN KAPALI — loglara PII sızmasını önler; yalnız hata ayıklama için açın.
 var logValues = os.Getenv("VK_LOG_VALUES") != ""
+
+// Dayanıklılık ayarları (G-05, G-07).
+var maxConns = envInt("VK_MAX_CONNS", 0)                                  // 0 = sınırsız
+var idleTimeout = time.Duration(envInt("VK_IDLE_TIMEOUT", 0)) * time.Second // 0 = kapalı
+
+func envInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+// idleConn her okuma/yazmadan önce deadline kurar (G-07: slowloris/idle önleme).
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c idleConn) Read(b []byte) (int, error) {
+	_ = c.Conn.SetReadDeadline(time.Now().Add(c.idle))
+	return c.Conn.Read(b)
+}
+
+func (c idleConn) Write(b []byte) (int, error) {
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.idle))
+	return c.Conn.Write(b)
+}
+
+func (c idleConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
 
 // streamProc, bir DB->client akışını işleyen protokol adaptörünün ortak arayüzü.
 // Hem pgproto.Processor hem myproto.Processor bunu sağlar (eklenti noktası).
@@ -128,6 +165,13 @@ func main() {
 		_ = ln.Close()
 	}()
 
+	// G-05: eşzamanlı bağlantı limiti (semaphore). 0 = sınırsız.
+	var sem chan struct{}
+	if maxConns > 0 {
+		sem = make(chan struct{}, maxConns)
+		log.Printf("    eşzamanlı bağlantı limiti: %d", maxConns)
+	}
+
 	for {
 		client, err := ln.Accept()
 		if err != nil {
@@ -137,7 +181,21 @@ func main() {
 			log.Printf("accept hatası: %v", err)
 			continue
 		}
-		go handleConnection(client, upstreamAddr, proto, eng, tlsCfg, met)
+		if sem != nil {
+			select {
+			case sem <- struct{}{}: // slot alındı
+			default: // limit dolu -> hızlı reddet (DoS önleme)
+				log.Printf("⚠ bağlantı reddedildi (limit %d dolu): %s", maxConns, client.RemoteAddr())
+				_ = client.Close()
+				continue
+			}
+		}
+		go func(c net.Conn) {
+			if sem != nil {
+				defer func() { <-sem }()
+			}
+			handleConnection(c, upstreamAddr, proto, eng, tlsCfg, met)
+		}(client)
 	}
 }
 
@@ -173,6 +231,12 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	}
 	defer server.Close()
 	setNoDelay(server)
+
+	// G-07: idle timeout -> her iki yönde okuma/yazma deadline'ı (slowloris önleme).
+	if idleTimeout > 0 {
+		client = idleConn{Conn: client, idle: idleTimeout}
+		server = idleConn{Conn: server, idle: idleTimeout}
+	}
 
 	onRow := func(cols []string, vals []string, maskedCount int) {
 		met.OnRow(maskedCount) // nil-güvenli

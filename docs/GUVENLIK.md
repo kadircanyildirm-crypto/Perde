@@ -175,10 +175,10 @@ Adaptörler güvenilmez binary işliyor; sınır kontrolleri var ama fuzz yok.
 - [x] **G-04** · **G-11** · **G-13:** compose portları `127.0.0.1`'e; panel token auth (`VK_METRICS_TOKEN`, sabit-zamanlı); parolalar `.env`'den (`.env.example`). Token auth uçtan uca doğrulandı (401/200).
 - [x] **G-12:** Satır loglarında ham değer yok (varsayılan); yalnız `VK_LOG_VALUES=1` ile açılır.
 
-**Aşama 2 — DoS/dayanıklılık**
-- [ ] G-05: `VK_MAX_CONNS` eşzamanlı bağlantı sınırı.
-- [ ] G-06: Tampon üst sınırını düşür + aşımda bağlantıyı kapat.
-- [ ] G-07: Idle/okuma/yazma timeout'ları.
+**Aşama 2 — DoS/dayanıklılık** ✅
+- [x] **G-05:** `VK_MAX_CONNS` eşzamanlı bağlantı limiti (semaphore, hızlı reddet).
+- [x] **G-06:** Mesaj boyutu sınırı 64MB→16MB; aşımda **bağlantı kapatılır** (fail-closed) — pgproto/myproto/mongo.
+- [x] **G-07:** `VK_IDLE_TIMEOUT` — her okuma/yazmadan önce deadline (`idleConn`), slowloris önleme.
 
 **Aşama 3 — Şifreleme**
 - [ ] G-08: `VK_UPSTREAM_TLS` (proxy→DB TLS).

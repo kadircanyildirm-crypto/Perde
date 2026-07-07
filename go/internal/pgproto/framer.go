@@ -15,8 +15,15 @@ package pgproto
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 )
+
+// maxMsgLen tek bir mesaj için üst sınır (G-06: bellek DoS önleme). Aşılırsa
+// bağlantı kapatılır (fail-closed).
+const maxMsgLen = 16 << 20
+
+var errMsgTooLarge = errors.New("pgproto: mesaj boyutu sınırı aşıldı")
 
 // Backend mesaj tipleri (ilgilendiklerimiz).
 const (
@@ -54,11 +61,15 @@ func (p *Processor) Feed(chunk []byte) error {
 		}
 		length := binary.BigEndian.Uint32(p.buf[1:5])
 
-		// Anlamsız uzunluk -> fail-open: tamponu aynen ilet, parse etmeyi bırak.
-		if length < 4 || length > 64<<20 { // 64 MB üstü mesaj beklemiyoruz
+		// Anlamsız kısa uzunluk -> fail-open: tamponu aynen ilet.
+		if length < 4 {
 			err := p.write(p.buf)
 			p.buf = nil
 			return err
+		}
+		// G-06: aşırı büyük mesaj -> bağlantıyı kapat (bellek DoS önleme).
+		if length > maxMsgLen {
+			return errMsgTooLarge
 		}
 
 		total := 1 + int(length) // tip byte'ı + gövde

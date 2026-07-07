@@ -17,8 +17,14 @@ package mongo
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 )
+
+// maxMsgLen tek bir OP_MSG için üst sınır (G-06: bellek DoS önleme).
+const maxMsgLen = 16 << 20
+
+var errMsgTooLarge = errors.New("mongo: mesaj boyutu sınırı aşıldı")
 
 const opMsg = 2013
 
@@ -38,10 +44,13 @@ func (p *Processor) Feed(chunk []byte) error {
 			return nil
 		}
 		msgLen := int(binary.LittleEndian.Uint32(p.buf[0:4]))
-		if msgLen < 16 || msgLen > 64<<20 { // anlamsız -> fail-open
+		if msgLen < 16 { // anlamsız kısa -> fail-open (aynen ilet)
 			err := p.write(p.buf)
 			p.buf = nil
 			return err
+		}
+		if msgLen > maxMsgLen { // G-06: aşırı büyük -> bağlantıyı kapat
+			return errMsgTooLarge
 		}
 		if len(p.buf) < msgLen {
 			return nil // kısmi mesaj
