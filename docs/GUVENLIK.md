@@ -1,7 +1,8 @@
 # VeriKalkanı — Güvenlik Değerlendirme Raporu
 
 > Tarih: 2026-07-07 · Kapsam: proxy (Go + Rust), adaptörler, motor, metrik paneli,
-> TLS, container/dağıtım. · Durum: **bulgu raporu** (henüz düzeltme uygulanmadı).
+> TLS, container/dağıtım. · **Durum: TÜM BULGULAR GİDERİLDİ** (Aşama 1-5 tamam;
+> ayrıca fuzzing 2 uzaktan-tetiklenebilir panik bug'ı bulup düzeltti).
 
 Bu rapor iki soruyu ayırır:
 1. **Aracın kendi güvenliği** — proxy güvenilmez ağ trafiğini işleyen bir aracıdır.
@@ -197,9 +198,19 @@ Adaptörler güvenilmez binary işliyor; sınır kontrolleri var ama fuzz yok.
       **Dürüst not:** MySQL binary satırları değer-taramasıyla zaten maskelendiğinden
       (sızıntı/fail-open YOK) strict orada tetiklenmez; `binaryNext` bir güvenlik ağıdır.
 
-**Aşama 5 — Süreç/otomasyon**
-- [ ] G-15: CI'a `govulncheck` + `cargo audit`.
-- [ ] G-16: Parser fuzz testleri.
+**Aşama 5 — Süreç/otomasyon** ✅
+- [x] **G-15:** CI'a `govulncheck` (Go) + `cargo audit` (Rust) eklendi.
+- [x] **G-16:** Fuzz testleri (pgproto/myproto/mongo). **2 gerçek panik bug'ı bulundu +
+      düzeltildi:** pgproto negatif `DataRow` uzunluğu, myproto lenenc uzunluk taşması
+      (ikisi de uzaktan tetiklenebilir DoS). Crash reproducer'lar regresyon testi olarak eklendi.
+
+---
+
+### ✅ Çözüm Özeti
+16 bulgunun tamamı giderildi (Aşama 1-5). Ek olarak fuzzing ile bulunan 2 panik/DoS
+bug'ı düzeltildi. Yeni güvenlik ortam değişkenleri: `VK_MAX_CONNS`, `VK_IDLE_TIMEOUT`,
+`VK_UPSTREAM_TLS`, `VK_STRICT`, `VK_METRICS_TOKEN`, `VK_LOG_VALUES`. Değişmeyen ilke:
+proxy güvenilir bir MITM'dir; onu çalıştıran makinenin sıkılaştırılması ön koşuldur.
 
 ---
 

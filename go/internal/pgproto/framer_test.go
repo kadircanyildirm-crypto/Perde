@@ -201,3 +201,17 @@ func TestStrictFailClosed(t *testing.T) {
 		t.Errorf("strict olmayan modda hata olmamalıydı: %v", err)
 	}
 }
+
+// FuzzFeed rastgele/bozuk girdilerde parser'ın PANİK atmadığını doğrular (G-16).
+// Çalıştırma: go test ./internal/pgproto/ -fuzz=FuzzFeed -fuzztime=30s
+func FuzzFeed(f *testing.F) {
+	f.Add(append(buildRowDesc([]string{"secret"}), buildDataRow([]string{"hello"})...))
+	f.Add([]byte{'T', 0, 0, 0, 6, 0, 0})
+	f.Add([]byte{'D', 0, 0, 0, 3})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var out bytes.Buffer
+		p := &Processor{Out: &out, Mask: starMask}
+		_ = p.Feed(data) // panik atmamalı
+		_ = p.Flush()
+	})
+}

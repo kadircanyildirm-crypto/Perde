@@ -189,3 +189,21 @@ func TestScanCommands(t *testing.T) {
 		t.Error("COM_QUERY text'e dönmeliydi")
 	}
 }
+
+// FuzzFeed rastgele/bozuk MySQL paketlerinde parser'ın PANİK atmadığını doğrular (G-16).
+func FuzzFeed(f *testing.F) {
+	f.Add(myPkt(1, []byte{0x02}))
+	f.Add(myPkt(3, append(lenencStr("Ali"), lenencStr("5551234567")...)))
+	f.Add([]byte{0xff, 0xff, 0xff, 0x00})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var out bytes.Buffer
+		p := &Processor{
+			Out:  &out,
+			ph:   phaseRows,
+			cols: []string{"a", "b"},
+			Mask: func(c, v string) (string, bool) { return v, false },
+		}
+		_ = p.Feed(data) // panik atmamalı
+		_ = p.Flush()
+	})
+}

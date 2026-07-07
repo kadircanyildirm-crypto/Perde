@@ -126,3 +126,16 @@ func TestFeedOpMsgByteByByte(t *testing.T) {
 		t.Errorf("uzunluk değişti: %d != %d (aynı-uzunlukta maske bozulmuş)", len(got), len(pkt))
 	}
 }
+
+// FuzzFeed rastgele/bozuk BSON/OP_MSG girdilerinde parser'ın PANİK atmadığını
+// doğrular (G-16). Çalıştırma: go test ./internal/mongo/ -fuzz=FuzzFeed -fuzztime=30s
+func FuzzFeed(f *testing.F) {
+	f.Add(opMsgPacket(findReply()))
+	f.Add([]byte{16, 0, 0, 0, 0, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var out bytes.Buffer
+		p := &Processor{Out: &out, Mask: testMask}
+		_ = p.Feed(data) // panik atmamalı
+		_ = p.Flush()
+	})
+}

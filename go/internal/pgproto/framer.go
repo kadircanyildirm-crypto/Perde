@@ -171,7 +171,8 @@ func (p *Processor) maskDataRow(body []byte) {
 			vals = append(vals, "NULL")
 			continue
 		}
-		if off+int(l) > len(body) {
+		// G-16: negatif (NULL olmayan) veya taşan uzunluk -> güvenli çık (panik önleme).
+		if l < 0 || off+int(l) > len(body) {
 			return
 		}
 		cell := body[off : off+int(l)] // mesajın içindeki değer byte'ları

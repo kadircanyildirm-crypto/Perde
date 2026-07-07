@@ -6,7 +6,7 @@ on:
 
 jobs:
   go:
-    name: Go — build, vet, test
+    name: Go — build, vet, test, SCA
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,15 +19,25 @@ jobs:
           go build ./...
           go vet ./...
           go test ./...
+      - name: govulncheck (bağımlılık zafiyet taraması — G-15)
+        working-directory: go
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
 
   rust:
-    name: Rust — test
+    name: Rust — test, SCA
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: cargo test
         working-directory: rust
         run: cargo test
+      - name: cargo audit (bağımlılık zafiyet taraması — G-15)
+        working-directory: rust
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
 
   docker:
     name: Docker — proxy imajı derlenir

@@ -184,9 +184,13 @@ func (p *Processor) maskRow(body []byte) {
 		if !ok {
 			return
 		}
+		// G-16: taşan/aşırı uzunluk -> güvenli çık (int taşması & panik önleme).
+		if n > uint64(len(body)) {
+			return
+		}
 		vstart := off + hdr
 		vend := vstart + int(n)
-		if vend > len(body) {
+		if vend > len(body) || vend < vstart {
 			return
 		}
 		cell := body[vstart:vend] // paket içindeki değer byte'ları
@@ -215,21 +219,21 @@ func parseColumnName(body []byte) (string, bool) {
 	off := 0
 	for i := 0; i < 4; i++ { // catalog, schema, table, org_table atla
 		n, hdr, ok := readLenenc(body[off:])
-		if !ok {
+		if !ok || n > uint64(len(body)) { // G-16: taşma koruması
 			return "", false
 		}
 		off += hdr + int(n)
-		if off > len(body) {
+		if off > len(body) || off < 0 {
 			return "", false
 		}
 	}
 	n, hdr, ok := readLenenc(body[off:]) // name
-	if !ok {
+	if !ok || n > uint64(len(body)) { // G-16: taşma koruması
 		return "", false
 	}
 	s := off + hdr
 	e := s + int(n)
-	if e > len(body) {
+	if e > len(body) || e < s {
 		return "", false
 	}
 	return string(body[s:e]), true
