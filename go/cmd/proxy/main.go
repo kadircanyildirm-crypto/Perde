@@ -312,11 +312,20 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 	// OnRow her zaman bağlanır (metrik + loglama onRow içinde ele alınır).
 	switch proto {
 	case "mysql":
-		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow, BinaryNext: binaryNext, Strict: strict, OnFailOpen: onFailOpen}
-	case "mongo": // PoC: BSON alanlarını isme göre maskeler (aynı motor)
+		// MySQL kolon tipini kolayca bilmediğimizden değerin tüm-rakam olup
+		// olmamasına göre tip-güvenli maske (sayısalsa rakam maskesi).
+		mysqlMask := func(col, val string) (string, bool) {
+			return eng.MaskStyled(col, val, engine.IsAllDigits(val))
+		}
+		return &myproto.Processor{Out: out, Mask: mysqlMask, OnRow: onRow, BinaryNext: binaryNext, Strict: strict, OnFailOpen: onFailOpen}
+	case "mongo": // PoC: BSON string alanlarını maskeler (hep metin -> tip-güvenli)
 		return &mongo.Processor{Out: out, Mask: eng.Mask, Strict: strict, OnFailOpen: onFailOpen}
 	default: // postgres
-		return &pgproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
+		// PostgreSQL kolon tip OID'ini bildiğinden tip-farkında maske (kesin).
+		pgMaskTyped := func(col, val string, numeric bool) (string, bool) {
+			return eng.MaskStyled(col, val, numeric)
+		}
+		return &pgproto.Processor{Out: out, Mask: eng.Mask, MaskTyped: pgMaskTyped, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
 	}
 }
 

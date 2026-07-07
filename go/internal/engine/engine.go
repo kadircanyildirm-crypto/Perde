@@ -71,6 +71,13 @@ func (e *Engine) scanValue(v string) Kind {
 // yapıldıysa true'dur. Maskeli değer HER ZAMAN orijinalle aynı byte uzunluğundadır;
 // aksi halde (ör. çok baytlı karakter) güvenlik için hiç dokunulmaz (fail-open).
 func (e *Engine) Mask(column, value string) (string, bool) {
+	return e.MaskStyled(column, value, false)
+}
+
+// MaskStyled tip-farkında maskeler. numericSafe true ise (kolon int/bigint/numeric)
+// maske rakamla ('0') yapılır → maskeli değer geçerli bir sayı olarak kalır ve
+// istemci sürücüsü type-casting hatası vermez. Aksi halde '*' kullanılır.
+func (e *Engine) MaskStyled(column, value string, numericSafe bool) (string, bool) {
 	k := e.Classify(column, value)
 	if k == KindNone {
 		return value, false
@@ -79,7 +86,11 @@ func (e *Engine) Mask(column, value string) (string, bool) {
 	if e.allowedMask != nil && !e.allowedMask[k] {
 		return value, false
 	}
-	masked := maskFor(k, value)
+	mb := byte('*')
+	if numericSafe {
+		mb = '0'
+	}
+	masked := maskFor(k, value, mb)
 	if len(masked) != len(value) {
 		return value, false // uzunluk korunmadı -> dokunma
 	}

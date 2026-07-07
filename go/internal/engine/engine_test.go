@@ -102,7 +102,7 @@ func TestMaskSameLength(t *testing.T) {
 		{KindIBAN, "TR330006100519786457841326"},
 	}
 	for _, c := range cases {
-		got := maskFor(c.kind, c.in)
+		got := maskFor(c.kind, c.in, '*')
 		if len(got) != len(c.in) {
 			t.Errorf("maskFor(%s, %q) uzunluk %d; %d bekleniyordu (%q)", c.kind, c.in, len(got), len(c.in), got)
 		}
@@ -113,17 +113,21 @@ func TestMaskSameLength(t *testing.T) {
 }
 
 func TestMaskContent(t *testing.T) {
-	if got := maskFor(KindCard, "4111111111111111"); got != "************1111" {
+	if got := maskFor(KindCard, "4111111111111111", '*'); got != "************1111" {
 		t.Errorf("kart maskesi = %q; ************1111 bekleniyordu", got)
 	}
-	if got := maskFor(KindEmail, "ahmet@example.com"); got != "a****@example.com" {
+	if got := maskFor(KindEmail, "ahmet@example.com", '*'); got != "a****@example.com" {
 		t.Errorf("email maskesi = %q; a****@example.com bekleniyordu", got)
 	}
-	if got := maskFor(KindPhone, "5551234567"); got != "555*******" {
+	if got := maskFor(KindPhone, "5551234567", '*'); got != "555*******" {
 		t.Errorf("telefon maskesi = %q; 555******* bekleniyordu", got)
 	}
-	if got := maskFor(KindTC, "10000000146"); got != "100******46" {
+	if got := maskFor(KindTC, "10000000146", '*'); got != "100******46" {
 		t.Errorf("TC maskesi = %q; 100******46 bekleniyordu", got)
+	}
+	// Tip-farkında: sayısal (all-digits) değer -> rakam maskesi (type-safe).
+	if got := maskFor(KindPhone, "5551234567", '0'); got != "5550000000" {
+		t.Errorf("sayısal telefon maskesi = %q; 5550000000 bekleniyordu", got)
 	}
 }
 

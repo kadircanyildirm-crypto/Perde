@@ -44,10 +44,14 @@ type MaskFunc func(column, value string) (string, bool)
 type Processor struct {
 	buf      []byte   // henüz tamamlanmamış mesaj tamponu
 	lastCols []string // en son RowDescription'ın kolon adları
+	colTypes []uint32 // en son RowDescription'ın kolon tip OID'leri (tip-farkında maske)
 
 	Out   io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
 	Mask  MaskFunc  // nil ise maskeleme yok (şeffaf)
-	OnRow func(cols []string, vals []string, maskedCount int)
+	// MaskTyped set edilirse tip-farkında maskeleme için tercih edilir (kolon
+	// sayısal mı bilgisiyle) — sayısal kolonlarda type-casting hatasını önler.
+	MaskTyped func(column, value string, numeric bool) (string, bool)
+	OnRow     func(cols []string, vals []string, maskedCount int)
 
 	// G-02: Strict true ise fail-open (parse edilemeyen veri) durumunda bağlantı
 	// kapatılır (fail-closed). OnFailOpen, fail-open olayında çağrılır (gözlem).
@@ -136,19 +140,37 @@ func (p *Processor) parseRowDescription(body []byte) {
 	n := int(binary.BigEndian.Uint16(body[0:2]))
 	off := 2
 	cols := make([]string, 0, n)
+	types := make([]uint32, 0, n)
 	for i := 0; i < n; i++ {
 		z := bytes.IndexByte(body[off:], 0)
 		if z < 0 {
 			return
 		}
 		cols = append(cols, string(body[off:off+z]))
-		off += z + 1 + 18 // ad + null + (tabloOID..format = 18 byte)
+		fieldStart := off + z + 1 // sabit 18 byte alanın başı
+		// typeOID: tabloOID(4)+kolonNo(2) sonrası (offset +6), 4 byte.
+		var typeOID uint32
+		if fieldStart+10 <= len(body) {
+			typeOID = binary.BigEndian.Uint32(body[fieldStart+6 : fieldStart+10])
+		}
+		types = append(types, typeOID)
+		off = fieldStart + 18
 		if off > len(body) {
 			return
 		}
 	}
 	p.lastCols = cols
+	p.colTypes = types
 }
+
+// numericOIDs: PostgreSQL sayısal tip OID'leri (bu tiplerde maske rakamla yapılır).
+var numericOIDs = map[uint32]bool{
+	20: true, 21: true, 23: true, // int8, int2, int4
+	26: true, 700: true, 701: true, // oid, float4, float8
+	790: true, 1700: true, // money, numeric
+}
+
+func isNumericOID(oid uint32) bool { return numericOIDs[oid] }
 
 // maskDataRow satırdaki değerleri gezip hassas olanları YERİNDE maskeler.
 // Gövde: kolonSayısı(2) + her değer için: uzunluk(4, -1=NULL) + değerByte'ları.
@@ -180,11 +202,17 @@ func (p *Processor) maskDataRow(body []byte) {
 		if i < len(p.lastCols) {
 			col = p.lastCols[i]
 		}
-		if p.Mask != nil {
-			if masked, ok := p.Mask(col, string(cell)); ok && len(masked) == len(cell) {
-				copy(cell, masked) // YERİNDE, aynı uzunluk -> mesaj uzunluğu değişmez
-				maskedCount++
-			}
+		numeric := i < len(p.colTypes) && isNumericOID(p.colTypes[i])
+		var masked string
+		var ok bool
+		if p.MaskTyped != nil {
+			masked, ok = p.MaskTyped(col, string(cell), numeric) // tip-farkında
+		} else if p.Mask != nil {
+			masked, ok = p.Mask(col, string(cell))
+		}
+		if ok && len(masked) == len(cell) {
+			copy(cell, masked) // YERİNDE, aynı uzunluk -> mesaj uzunluğu değişmez
+			maskedCount++
 		}
 		vals = append(vals, string(cell))
 		off += int(l)
