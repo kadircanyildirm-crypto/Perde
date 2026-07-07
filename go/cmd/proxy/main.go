@@ -22,6 +22,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"verikalkani/internal/engine"
@@ -165,16 +166,22 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	}
 
 	// db->client yönü için protokole uygun adaptörü seç (aynı PII motoru).
-	proc := newProcessor(proto, client, eng, onRow)
+	var binaryNext atomic.Bool // sadece MySQL: sonraki sonuç seti binary mi?
+	proc := newProcessor(proto, client, eng, onRow, &binaryNext)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	var c2s, s2c int64
 
-	// client -> db: şeffaf kopya (sorguları henüz incelemiyoruz).
+	// client -> db: şeffaf kopya. MySQL'de ayrıca komutları izleyip binary
+	// (prepared) sonuç setlerini işaretler (bozulmadan geçirilmeleri için).
 	go func() {
 		defer wg.Done()
-		c2s, _ = io.Copy(server, client)
+		if proto == "mysql" {
+			c2s, _ = myproto.WatchClient(server, client, &binaryNext)
+		} else {
+			c2s, _ = io.Copy(server, client)
+		}
 		halfCloseWrite(server)
 	}()
 
@@ -192,12 +199,12 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
-	onRow func(cols []string, vals []string, maskedCount int)) streamProc {
+	onRow func(cols []string, vals []string, maskedCount int), binaryNext *atomic.Bool) streamProc {
 
 	// OnRow her zaman bağlanır (metrik + loglama onRow içinde ele alınır).
 	switch proto {
 	case "mysql":
-		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow}
+		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow, BinaryNext: binaryNext}
 	case "mongo": // PoC: BSON alanlarını isme göre maskeler (aynı motor)
 		return &mongo.Processor{Out: out, Mask: eng.Mask}
 	default: // postgres

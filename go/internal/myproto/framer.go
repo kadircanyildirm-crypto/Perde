@@ -16,7 +16,10 @@
 // Değerler length-encoded string'dir; NULL = 0xFB.
 package myproto
 
-import "io"
+import (
+	"io"
+	"sync/atomic"
+)
 
 // MaskFunc verilen kolon+değer için maskeli değeri döndürür (aynı byte uzunluğu).
 type MaskFunc func(column, value string) (string, bool)
@@ -39,9 +42,15 @@ type Processor struct {
 	Mask  MaskFunc
 	OnRow func(cols []string, vals []string, maskedCount int)
 
+	// BinaryNext client tarafından (WatchClient) set edilir: bir sonraki sonuç
+	// seti prepared-statement (binary) mi? Binary satırlar text sanılıp
+	// bozulmasın diye maskelenmez, aynen geçirilir.
+	BinaryNext *atomic.Bool
+
 	ph            phase
 	colsRemaining int
 	cols          []string
+	binaryRS      bool // içinde bulunulan sonuç seti binary mi
 }
 
 func (p *Processor) Feed(chunk []byte) error {
@@ -110,6 +119,7 @@ func (p *Processor) process(pkt []byte) {
 			if cnt, _, ok := readLenenc(body); ok && cnt > 0 && cnt < 4096 {
 				p.colsRemaining = int(cnt)
 				p.cols = p.cols[:0]
+				p.binaryRS = p.BinaryNext != nil && p.BinaryNext.Load()
 				p.ph = phaseColumnDefs
 			}
 		}
@@ -128,8 +138,9 @@ func (p *Processor) process(pkt []byte) {
 		// yani 0xFE (kısa) = bitiş. ERR(0xff) de bitirir.
 		if (b0 == 0xfe && len(body) < 9) || b0 == 0xff {
 			p.ph = phaseIdle
-		} else {
-			p.maskRow(body)
+			p.binaryRS = false
+		} else if !p.binaryRS {
+			p.maskRow(body) // sadece text satırları maskele; binary'yi aynen geçir
 		}
 	}
 }
@@ -234,5 +245,58 @@ func readLenenc(b []byte) (uint64, int, bool) {
 		return v, 9, true
 	default:
 		return uint64(b[0]), 1, true
+	}
+}
+
+// WatchClient, client->server yönünü ŞEFFAF kopyalar; bu sırada komut paketlerini
+// izleyip prepared-statement (binary) sonuç seti beklendiğinde binaryNext'i
+// işaretler. Böylece sunucu tarafındaki Processor, binary satırları text sanıp
+// bozmaz — onları maskelemeden geçirir.
+func WatchClient(dst io.Writer, src io.Reader, binaryNext *atomic.Bool) (int64, error) {
+	var pending []byte
+	tmp := make([]byte, 32*1024)
+	var total int64
+	for {
+		n, rerr := src.Read(tmp)
+		if n > 0 {
+			if _, werr := dst.Write(tmp[:n]); werr != nil { // önce şeffaf iletim
+				return total, werr
+			}
+			total += int64(n)
+			pending = scanCommands(append(pending, tmp[:n]...), binaryNext)
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				return total, nil
+			}
+			return total, rerr
+		}
+	}
+}
+
+// scanCommands tamamlanan client paketlerini gezer; komut fazı paketlerinde
+// (sıra no 0) komut byte'ına göre binaryNext'i günceller. Kalan kısmi tamponu döndürür.
+func scanCommands(buf []byte, binaryNext *atomic.Bool) []byte {
+	for {
+		if len(buf) < 4 {
+			return buf
+		}
+		plen := int(buf[0]) | int(buf[1])<<8 | int(buf[2])<<16
+		total := 4 + plen
+		if plen > 64<<20 {
+			return nil // anlamsız -> tamponu at
+		}
+		if len(buf) < total {
+			return buf
+		}
+		if buf[3] == 0 && plen >= 1 { // komut fazı: sıra no 0, gövdenin ilk byte'ı komut
+			switch buf[4] {
+			case 0x03: // COM_QUERY -> text sonuç seti
+				binaryNext.Store(false)
+			case 0x17: // COM_STMT_EXECUTE -> binary sonuç seti
+				binaryNext.Store(true)
+			}
+		}
+		buf = buf[total:]
 	}
 }

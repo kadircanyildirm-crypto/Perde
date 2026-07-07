@@ -3,6 +3,7 @@ package myproto
 import (
 	"bytes"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -142,5 +143,49 @@ func TestFeedResultSetPartial(t *testing.T) {
 	}
 	if len(got) != len(stream) {
 		t.Errorf("uzunluk değişti: %d != %d", len(got), len(stream))
+	}
+}
+
+// TestBinaryResultSetPassthrough prepared-statement (binary) sonuç setinin
+// text sanılıp maskelenmediğini/bozulmadığını, AYNEN geçtiğini doğrular.
+func TestBinaryResultSetPassthrough(t *testing.T) {
+	var bn atomic.Bool
+	bn.Store(true) // binary sonuç seti bekleniyor
+
+	var out bytes.Buffer
+	p := &Processor{
+		Out:        &out,
+		Mask:       func(col, val string) (string, bool) { return strings.Repeat("*", len(val)), true },
+		BinaryNext: &bn,
+		ph:         phaseIdle,
+	}
+
+	var stream []byte
+	stream = append(stream, myPkt(1, []byte{0x01})...)         // 1 kolon
+	stream = append(stream, myPkt(2, colDef("tc_kimlik"))...)  // maskelenebilir kolon
+	// Binary satır: 0x00 header + null-bitmap + binary veri.
+	binRow := []byte{0x00, 0x00, '1', '0', '0', '0', '0', '0', '0', '0', '1', '4', '6'}
+	stream = append(stream, myPkt(3, binRow)...)
+	stream = append(stream, myPkt(4, []byte{0xfe, 0, 0, 2, 0, 0, 0})...) // EOF
+
+	if err := p.Feed(stream); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Flush()
+
+	if !bytes.Equal(out.Bytes(), stream) {
+		t.Error("binary sonuç seti değişti; maskelenmeden aynen geçmeliydi")
+	}
+}
+
+func TestScanCommands(t *testing.T) {
+	var bn atomic.Bool
+	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), &bn) // COM_STMT_EXECUTE
+	if !bn.Load() {
+		t.Error("COM_STMT_EXECUTE binary'yi işaretlemeliydi")
+	}
+	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), &bn) // COM_QUERY
+	if bn.Load() {
+		t.Error("COM_QUERY text'e dönmeliydi")
 	}
 }

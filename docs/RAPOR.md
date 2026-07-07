@@ -206,9 +206,11 @@ CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
   bu tiplerin (varchar/text/char) binary kodlaması string byte'larının kendisidir
   ve maskeleme kolon adına göre yapıldığından format fark etmez. `faz_binary`
   örneğiyle hem text (`simple_query`) hem binary (`query`) yolları uçtan uca
-  doğrulanmıştır. **Kalan boşluk:** MySQL prepared-statement (COM_STMT_EXECUTE)
-  binary satır formatı ve metin-DIŞI tiplerde saklanan PII — bunlar henüz
-  maskelenmez (fail-open ile bozulmadan geçer).
+  doğrulanmıştır. MySQL prepared-statement (COM_STMT_EXECUTE) binary sonuç
+  setleri ise client komutları izlenerek **algılanır ve maskelenmeden GÜVENLE
+  geçirilir** — böylece binary satırların yanlış ayrıştırılıp bozulması önlenir
+  (`WatchClient` + `BinaryNext`, birim testli). **Kalan boşluk:** bu binary
+  satırları gerçekten maskelemek ve metin-DIŞI tiplerde saklanan PII (gelecek çalışma).
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**

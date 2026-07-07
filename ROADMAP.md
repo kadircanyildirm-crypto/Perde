@@ -81,7 +81,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **Binary/extended protokol (PostgreSQL):** text + binary formatlar uçtan uca doğrulandı (`faz_binary` — metin-tipi PII her iki formatta maskeleniyor).
 - [x] **Tam TLS sertifika yönetimi:** dosyadan PEM (`VK_TLS_CERT`/`VK_TLS_KEY`) + üretim aracı (`cmd/gencert`), uçtan uca doğrulandı.
 - [x] **Hardening:** bağlantı başına panic kurtarma + upstream dial timeout.
-- [ ] MySQL prepared/binary satır formatı (kalan tek büyük teknik boşluk).
+- [x] **MySQL prepared/binary sonuç setleri GÜVENLE ele alınıyor** — komut izlemeyle (`COM_STMT_EXECUTE`) algılanıp maskelenmeden geçirilir (bozulma önlenir; birim testli).
+- [ ] (İleri) Binary satırları gerçekten maskeleme · SQL Server (TDS) adaptörü · bare-metal Linux benchmark.
 
 ---
 
