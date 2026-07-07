@@ -25,6 +25,7 @@ import (
 
 	"verikalkani/internal/engine"
 	"verikalkani/internal/metrics"
+	"verikalkani/internal/mongo"
 	"verikalkani/internal/myproto"
 	"verikalkani/internal/pgproto"
 )
@@ -177,6 +178,8 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 	switch proto {
 	case "mysql":
 		return &myproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow}
+	case "mongo": // PoC: BSON alanlarını isme göre maskeler (aynı motor)
+		return &mongo.Processor{Out: out, Mask: eng.Mask}
 	default: // postgres
 		return &pgproto.Processor{Out: out, Mask: eng.Mask, OnRow: onRow}
 	}

@@ -76,7 +76,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **TLS-terminating mod** — şifreli (sslmode=require) bağlantılar da maskeleniyor (`VK_TLS=1`).
 - [x] Eşzamanlı throughput/p99 · Bellek/CPU profili · **Web izleme paneli** (`VK_METRICS`, canlı HTML).
 - [x] YAML konfig + rol-tabanlı maskeleme (`VK_ROLE`).
-- [ ] Extended/binary protocol · 3. adaptör PoC · sunum slaytları.
+- [x] **3. adaptör PoC: MongoDB** (`internal/mongo`) — NoSQL/BSON, özyinelemeli, aynı motor (birim testli). Artık **3 protokol, 1 motor** (2 tam + 1 PoC — orijinal plan tamamlandı).
+- [ ] Extended/binary protocol · sunum slaytları.
 
 ---
 

@@ -13,6 +13,8 @@
 | Şeffaf TCP proxy (Go + Rust) | ✅ |
 | PostgreSQL adaptörü + maskeleme | ✅ |
 | MySQL adaptörü + maskeleme | ✅ |
+| MongoDB adaptörü (BSON, PoC) | ✅ birim testli |
+| Rol-tabanlı maskeleme + canlı web panel | ✅ |
 | PII motoru (TC/Luhn/IBAN/e-posta/telefon) + testler | ✅ |
 | Go vs Rust benchmark | ✅ (Rust ~2.7× daha az ek yük) |
 | Harici konfig (`VK_CONFIG`, JSON) | ✅ |
@@ -45,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
-| `VK_PROTO` | `postgres` | `postgres` veya `mysql` |
+| `VK_PROTO` | `postgres` | `postgres`, `mysql` veya `mongo` (PoC) |
 | `VK_LISTEN` | `127.0.0.1:6432` | Proxy'nin dinlediği adres |
 | `VK_UPSTREAM` | `127.0.0.1:5432` | Gerçek veritabanı adresi |
 | `VK_CONFIG` | — | JSON/YAML kural dosyası ([JSON](./shared/config.example.json) · [YAML](./shared/config.example.yaml)) |
