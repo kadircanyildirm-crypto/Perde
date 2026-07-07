@@ -77,3 +77,70 @@ func TestMaskRowWithNull(t *testing.T) {
 		t.Errorf("değer bozuldu: %q", body[2:3])
 	}
 }
+
+// --- tam durum-makinesi + kısmi-paket stres testi ---
+
+func myPkt(seq byte, payload []byte) []byte {
+	n := len(payload)
+	return append([]byte{byte(n), byte(n >> 8), byte(n >> 16), seq}, payload...)
+}
+
+func lenencStr(s string) []byte { // len < 251 varsayımıyla
+	return append([]byte{byte(len(s))}, s...)
+}
+
+func colDef(name string) []byte {
+	var b []byte
+	b = append(b, lenencStr("def")...) // catalog
+	b = append(b, lenencStr("")...)    // schema
+	b = append(b, lenencStr("")...)    // table
+	b = append(b, lenencStr("")...)    // org_table
+	b = append(b, lenencStr(name)...)  // NAME
+	return b
+}
+
+// TestFeedResultSetPartial tam bir MySQL sonuç setini (kolon sayısı → tanımlar →
+// satır → EOF) 1'er byte besleyip durum makinesi + maskeleme + uzunluk korunumunu
+// doğrular.
+func TestFeedResultSetPartial(t *testing.T) {
+	var out bytes.Buffer
+	p := &Processor{
+		Out: &out,
+		Mask: func(col, val string) (string, bool) {
+			if col == "phone" {
+				return strings.Repeat("*", len(val)), true
+			}
+			return val, false
+		},
+		ph: phaseIdle, // auth geçilmiş varsayılıyor
+	}
+
+	var stream []byte
+	stream = append(stream, myPkt(1, []byte{0x02})...) // 2 kolon
+	stream = append(stream, myPkt(2, colDef("name"))...)
+	stream = append(stream, myPkt(3, colDef("phone"))...)
+	row := append(lenencStr("Ali"), lenencStr("5551234567")...)
+	stream = append(stream, myPkt(4, row)...)
+	stream = append(stream, myPkt(5, []byte{0xfe, 0, 0, 2, 0, 0, 0})...) // EOF
+
+	for i := 0; i < len(stream); i++ { // 1'er byte
+		if err := p.Feed(stream[i : i+1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = p.Flush()
+
+	got := out.Bytes()
+	if bytes.Contains(got, []byte("5551234567")) {
+		t.Error("açık telefon sızdı")
+	}
+	if !bytes.Contains(got, []byte("**********")) {
+		t.Error("maskeli telefon yok")
+	}
+	if !bytes.Contains(got, []byte("Ali")) {
+		t.Error("name bozuldu")
+	}
+	if len(got) != len(stream) {
+		t.Errorf("uzunluk değişti: %d != %d", len(got), len(stream))
+	}
+}

@@ -116,3 +116,65 @@ func TestNonSensitivePassthrough(t *testing.T) {
 		t.Error("hassas olmayan veri değişti; aynen geçmeliydi")
 	}
 }
+
+// TestFeedByteByByte en uç kısmi-paket senaryosu: mesajları 1'er byte besler.
+func TestFeedByteByByte(t *testing.T) {
+	var out bytes.Buffer
+	p := &Processor{Out: &out, Mask: starMask}
+
+	stream := append(buildRowDesc([]string{"secret"}), buildDataRow([]string{"hello"})...)
+	for i := 0; i < len(stream); i++ {
+		if err := p.Feed(stream[i : i+1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = p.Flush()
+
+	got := out.Bytes()
+	if bytes.Contains(got, []byte("hello")) {
+		t.Error("açık değer sızdı (byte-byte)")
+	}
+	if !bytes.Contains(got, []byte("*****")) {
+		t.Error("maskeli değer yok (byte-byte)")
+	}
+	if len(got) != len(stream) {
+		t.Errorf("uzunluk değişti (byte-byte): %d != %d", len(got), len(stream))
+	}
+}
+
+// TestFeedManyRows çok satırlı bir sonuç setini değişen boyutlu parçalarla besleyip
+// tampon büyümesi ve tekrar eden maskelemeyi doğrular (stres/backpressure).
+func TestFeedManyRows(t *testing.T) {
+	var out bytes.Buffer
+	p := &Processor{Out: &out, Mask: starMask}
+
+	stream := buildRowDesc([]string{"secret"})
+	const rows = 200
+	for i := 0; i < rows; i++ {
+		stream = append(stream, buildDataRow([]string{"hello"})...)
+	}
+	// Değişken parça boyutlarıyla besle (1,2,3,...,17,1,2,... döngüsü).
+	for i := 0; i < len(stream); {
+		size := (i % 17) + 1
+		end := i + size
+		if end > len(stream) {
+			end = len(stream)
+		}
+		if err := p.Feed(stream[i:end]); err != nil {
+			t.Fatal(err)
+		}
+		i = end
+	}
+	_ = p.Flush()
+
+	got := out.Bytes()
+	if bytes.Contains(got, []byte("hello")) {
+		t.Error("açık değer sızdı (çok satır)")
+	}
+	if n := bytes.Count(got, []byte("*****")); n != rows {
+		t.Errorf("maskeli satır sayısı = %d; %d bekleniyordu", n, rows)
+	}
+	if len(got) != len(stream) {
+		t.Errorf("uzunluk değişti (çok satır): %d != %d", len(got), len(stream))
+	}
+}
