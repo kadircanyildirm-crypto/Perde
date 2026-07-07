@@ -33,16 +33,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("🛡️  VeriKalkanı (Rust) dinliyor: {listen}  ->  {upstream}");
     println!("    FAZ 4: PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)");
 
+    // Graceful shutdown: Ctrl+C'de yeni bağlantı almayı bırak (Go tarafıyla parite).
     loop {
-        let (client, peer) = listener.accept().await?;
-        let upstream = upstream.clone();
-        let engine = engine.clone();
-        tokio::spawn(async move {
-            if let Err(e) = handle(client, &upstream, engine, peer).await {
-                eprintln!("✗ {peer}: {e}");
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (client, peer) = accepted?;
+                let upstream = upstream.clone();
+                let engine = engine.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = handle(client, &upstream, engine, peer).await {
+                        eprintln!("✗ {peer}: {e}");
+                    }
+                });
             }
-        });
+            _ = tokio::signal::ctrl_c() => {
+                println!("🛑 kapatılıyor (Ctrl+C) — yeni bağlantı alınmıyor");
+                break;
+            }
+        }
     }
+    Ok(())
 }
 
 async fn handle(

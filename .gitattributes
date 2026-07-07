@@ -1,0 +1,10 @@
+# Tüm metin dosyalarını depoda LF olarak normalle (Windows/Linux tutarlılığı).
+* text=auto eol=lf
+
+# İkili dosyalar
+*.png binary
+*.jpg binary
+*.pdf binary
+
+# Windows'a özgü script'ler CRLF kalabilir
+*.ps1 text eol=crlf
