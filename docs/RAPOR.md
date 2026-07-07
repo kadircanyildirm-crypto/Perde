@@ -189,7 +189,10 @@ yüksek ölçekli senaryolarda önem kazanır.
 **Eşzamanlı yük (16 bağlantı):** Sonuç tutarlıdır ve daha belirgindir — Rust
 throughput'u doğrudan DB'ye çok yakın kalırken (~%9 ek yük) Go ~%27 düşer; Rust
 Go'dan ~%24 daha yüksek throughput ve ~%15 daha iyi p99 kuyruk gecikmesi sağlar.
-(Ayrıntı: `benchmarks/results.md`.)
+
+**Bellek/CPU:** Yük altında Rust ~2.7× daha az bellek (RSS ~5.8 MB vs ~15.7 MB;
+Rust'ın belleği neredeyse sabit, Go'nunki GC yığınıyla büyür) ve ~2.2× daha az
+CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
 
 ---
 
@@ -203,7 +206,8 @@ Go'dan ~%24 daha yüksek throughput ve ~%15 daha iyi p99 kuyruk gecikmesi sağla
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
   karşılaştırma anlamlıdır. Ölçümler tek ve 16-bağlantılı (eşzamanlı, p99 dahil)
-  senaryolarda yapılmıştır; bellek/CPU profili ise henüz alınmamıştır.
+  senaryolarda yapılmış; bellek (RSS) ve CPU süresi de profillenmiştir. Detaylı
+  flamegraph/pprof analizi ise gelecek çalışmadır.
 - **Yanlış pozitif/negatif:** Değer taraması, checksum'lı güçlü sinyallere
   dayandırılarak yanlış pozitif azaltılmıştır; telefon değer-taramasından
   kasıtlı çıkarılmıştır.

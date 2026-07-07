@@ -49,6 +49,21 @@ Eşzamanlı senaryoda da bulgu tutarlı ve hatta daha belirgin:
   kuyruk gecikmesi. Yük altında Go'nun GC ve zamanlayıcı ek yükü kuyruk gecikmesini
   büyütüyor.
 
+### Bellek ve CPU (16 bağlantılı yük, ~19.200 sorgu)
+
+| Ölçüt | Go proxy | Rust proxy | Fark |
+|---|---:|---:|---:|
+| Boşta RSS | ~8.1 MB | ~5.1 MB | Rust ~%37 az |
+| Yük altında RSS | ~15.7 MB | ~5.8 MB | **Rust ~2.7× az** |
+| CPU süresi | ~17.0 s | ~7.6 s | **Rust ~2.2× az** |
+
+Rust'ın belleği yük altında neredeyse sabit kalırken (~+0.7 MB), Go'nun RSS'i GC
+yığını nedeniyle ~2× büyür (~+7.6 MB). CPU tarafında da Rust yaklaşık yarı yarıya
+daha az işlemci süresi kullanır. Bu, gecikme/throughput bulgularıyla tutarlıdır:
+Rust bu byte-yoğun veri düzlemi için belirgin biçimde daha kaynak-verimlidir.
+(Ölçüm: Windows Process `WorkingSet64` ve `TotalProcessorTime`; mutlak değil,
+**göreli** karşılaştırma anlamlıdır.)
+
 ## Analiz
 - **Rust'ın proxy ek yükü, Go'nunkinin ~%37'si** (≈ +239 µs vs +640 µs) — yani
   Rust, maskeleme için Go'dan **~2.7× daha az gecikme** ekliyor (tek bağlantı).

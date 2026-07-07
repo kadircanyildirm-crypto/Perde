@@ -149,8 +149,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **Go vs Rust benchmark:** gecikme/throughput ölçüldü (`benchmarks/results.md`).
       **Sonuç:** Rust proxy ek yükü ~+239µs, Go ~+640µs → Rust ~2.7× daha az gecikme,
       ~%23 daha yüksek throughput (~580 vs ~470 qps). Detay + sınırlamalar raporda.
-- [ ] Bellek/CPU profili ve grafikler (rapor için).
-- [ ] Eşzamanlı çok-bağlantılı throughput + p99 ölçümü.
+- [x] Bellek/CPU profili (Rust ~2.7× az bellek, ~2.2× az CPU — `benchmarks/results.md`).
+- [x] Eşzamanlı çok-bağlantılı throughput + p99 ölçümü (16 bağlantı).
 - [x] Stretch: **TLS-terminating mod** (`VK_TLS=1`) — uçtan uca doğrulandı.
 - 📦 **Çıktı:** ✅ Karşılaştırmalı benchmark raporu (`benchmarks/results.md`).
 
