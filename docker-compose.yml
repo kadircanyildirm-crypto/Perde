@@ -1,0 +1,29 @@
+# VeriKalkanı — geliştirme/test veritabanları
+# Kullanım: docker compose up -d
+services:
+  postgres:
+    image: postgres:16
+    container_name: verikalkani-postgres
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: demo
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./deployments/seed/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    # MVP şifresiz bağlantıda çalışır; SSL'i kapalı bırakıyoruz.
+    command: ["postgres", "-c", "ssl=off"]
+
+  mysql:
+    image: mysql:8
+    container_name: verikalkani-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: demo
+      MYSQL_USER: demo
+      MYSQL_PASSWORD: demo
+    ports:
+      - "3306:3306"
+    volumes:
+      - ./deployments/seed/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro

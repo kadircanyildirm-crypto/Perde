@@ -1,0 +1,23 @@
+# Rust
+/rust/target/
+**/*.rs.bk
+Cargo.lock
+
+# Go
+/go/bin/
+*.exe
+*.test
+*.out
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Ortam / gizli
+.env
+*.local
+
+# Benchmark çıktıları (geçici)
+/benchmarks/results/*.raw

@@ -1,0 +1,218 @@
+# VeriKalkanı — Şeffaf L7 Veritabanı PII Maskeleme Proxy'si
+### Eksiksiz Proje Yol Haritası · Go + Rust Karşılaştırmalı
+
+> **Tek cümlelik tanım:** Uygulama ile client-server veritabanları arasına şeffaf biçimde oturan; veritabanından dönen sonuç setlerindeki hassas verileri (TC Kimlik, kredi kartı, telefon, e-posta, IBAN) gerçek zamanlı tespit edip maskeleyen; protokolden bağımsız, eklenti (adaptör) mimarili bir L7 proxy — **hem Go hem Rust'ta uygulanıp performansı karşılaştırılır.**
+
+> **Kod adı:** `VeriKalkanı` (geçici)
+
+---
+
+## 0. Vizyon ve Kapsam
+
+### Ne yapıyoruz?
+Uygulama, veritabanına doğrudan bağlandığını sanır. Aslında proxy'mize bağlanır. Proxy, sorguyu aynen iletir; **geri dönen sonuç satırlarındaki** hassas verileri maskeler ve uygulamaya maskelenmiş halini verir.
+
+```
+┌────────────┐      ┌──────────────────────┐      ┌────────────┐
+│ Uygulama   │─────▶│   VeriKalkanı Proxy   │─────▶│ Veritabanı │
+│ (Backend)  │◀─────│  (maskeleme burada)   │◀─────│ (PG/MySQL) │
+└────────────┘      └──────────────────────┘      └────────────┘
+   "555*******"          maskeler                  "5551234567"
+```
+
+### İki katmanlı mimari (projenin kalbi)
+```
+┌───────────────────────────────────────────────────────┐
+│  PROTOKOL ADAPTÖRLERİ  (DB'ye özgü — zor kısım)         │
+│  [PostgreSQL] [MySQL] [SQL Server (PoC)] ...            │  ← eklenti
+└─────────────────────────┬─────────────────────────────┘
+                          │ ortak arayüz:
+                          │ "işte kolonlar, işte satır değerleri"
+┌─────────────────────────▼─────────────────────────────┐
+│  ÇEKİRDEK MOTOR  (DB'den bağımsız — bir kere yazılır)   │
+│  PII Tespit (TC/Luhn/regex) + Maskeleme + Konfig        │
+└───────────────────────────────────────────────────────┘
+```
+Bu mimari **hem Go hem Rust'ta** uygulanır. Çekirdek motor bir kere (her dilde) yazılır; yeni bir veritabanı = yeni bir adaptör.
+
+### Karşılaştırmalı yaklaşım (Go vs Rust)
+Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** — iki temiz kod tabanı. Bilimsel katkı: *"Yüksek throughput'lu L7 proxy için Go vs Rust: latency, throughput, bellek ve geliştirme eforu analizi."*
+
+```
+   Go sürümü          Rust sürümü
+  [proxy+motor]     [proxy+motor]
+        \               /
+         benchmark karşılaştırması → bilimsel analiz
+```
+
+**İş yükünü yönetme:** Go tam ürünü (2 adaptör) uygular. Rust, adil karşılaştırma için **veri düzlemini** (proxy + PostgreSQL parse + maskeleme) uygular — yani performans-kritik hot path. Böylece 2x iş, yönetilebilir bir kapsama iner.
+
+### Kapsam sınırları (dürüstçe)
+- ✅ **Kapsam içi:** Ağ üzerinden konuşan (client-server) veritabanları — PostgreSQL, MySQL/MariaDB, (stretch) SQL Server / MongoDB.
+- ❌ **Kapsam dışı:** Gömülü (embedded) DB'ler — SQLite. Ağ katmanı yok → proxy'lenemez.
+- ⚠️ **TLS:** MVP şifresiz bağlantıda çalışır; TLS-terminating mod stretch hedeftir.
+
+---
+
+## 1. Başarı Kriterleri (Definition of Done)
+
+### 🎯 MVP — Olmazsa Olmaz
+- [ ] Şeffaf TCP proxy: uygulama proxy üzerinden sorunsuz sorgu çalıştırabiliyor. *(Rust: ✅ iskelet hazır)*
+- [ ] PostgreSQL sonuç setlerini parse edebiliyor (text format).
+- [ ] Çekirdek motor 5 PII tipini tespit ediyor: TC Kimlik, kredi kartı, telefon, e-posta, IBAN.
+- [ ] Hassas veriler maskeleniyor, bağlantı bozulmuyor.
+- [ ] "Emin değilsen dokunma" (fail-open) çalışıyor.
+- [ ] Birim testleri geçiyor.
+
+### 🚀 Tam Sürüm — Hedeflenen
+- [ ] **Go** implementasyonu tamamlanmış (PostgreSQL + MySQL adaptörleri).
+- [ ] **Rust** veri düzlemi implementasyonu tamamlanmış (PostgreSQL).
+- [ ] **Go vs Rust benchmark raporu** (latency, throughput, bellek).
+- [ ] Konfig dosyası ile maskeleme kuralları yönetilebiliyor.
+
+### 🌟 Stretch — Zaman kalırsa
+- [ ] TLS-terminating mod · Extended/binary protocol · 3. adaptör PoC · Web izleme paneli.
+
+---
+
+## 2. Teknoloji Yığını (Stack)
+
+| Katman | Seçim | Rol |
+|---|---|---|
+| **Dil A** | **Go** | Tam ürün: 2 adaptör + motor. Hızlı iterasyon, goroutine eşzamanlılığı, tek binary. |
+| **Dil B** | **Rust** | Veri düzlemi: proxy + PG parse + maskeleme (hot path). `tokio` async, en yüksek performans. |
+| Test DB | Docker: PostgreSQL 16, MySQL 8 | İzole, tekrar üretilebilir ortam. |
+| Sahte veri | Seed SQL + (ileride) `Faker` | Gerçek PII kullanmadan test. |
+| Benchmark | `pgbench`, `wrk`, özel yük scripti | Go vs Rust ölçümü. |
+| Versiyon | Git + GitHub | — |
+
+**Kurulum durumu:** Rust ✅ · Docker ✅ · Git ✅ · **Go ✅ (1.26.4)**
+
+---
+
+## 3. Faz Faz Yol Haritası (~16 hafta)
+
+> **Strateji:** Önce **Rust** ile iskelet (kurulu), sonra **Go** ile tam ürün, en son **karşılaştırma**. Ekipseniz Go ve Rust hatları paralel ilerleyebilir.
+
+### FAZ 0 — Temel & Araştırma · Hafta 1  ·  🔄 devam ediyor
+- [x] Git deposu + dizin yapısı + README + ROADMAP.
+- [x] Docker Compose: PostgreSQL + MySQL + sahte PII'li seed veri.
+- [x] Rust workspace + çalışan şeffaf TCP proxy iskeleti.
+- [x] Go kurulumu (1.26.4) + Go workspace (`go/`, modül, çalışan şeffaf proxy).
+- [x] PostgreSQL Frontend/Backend Protocol notlarını çıkar (`docs/protocol-notes.md`).
+- 📦 **Çıktı:** ✅ Çalışan geliştirme ortamı + protokol notları + iki dilde Faz 1 proxy.
+
+### FAZ 1 — Şeffaf TCP Proxy (İskelet) · Hafta 2–3
+- [x] **Rust:** Çift yönlü byte akışı (`copy_bidirectional`), bağlantı yaşam döngüsü.
+- [x] **Doğrulama (Rust):** Gerçek PostgreSQL istemcisi (`tokio-postgres`) proxy üzerinden `customers` tablosunu çekti — 4 satır. Test: `cargo run --example faz1_test`.
+- [x] **Doğrulama (Go):** Aynı test Go proxy üzerinden de geçti — birebir 4 satır. Parite sağlandı.
+- [ ] Kısmi paket / backpressure stres testleri (Faz 2 ile birlikte).
+- 📦 **Çıktı:** ✅ İki dilde de uygulamanın fark etmeden kullanabildiği transparan proxy.
+
+### FAZ 2 — PostgreSQL Protokol Parse'ı · Hafta 4–6 · ✅ (Go)
+- [x] **(Go)** Mesaj tiplerini tanı: `T` (RowDescription), `D` (DataRow) — `internal/pgproto`.
+- [x] **(Go)** `RowDescription`'dan kolon adları; `DataRow`'dan değerler (text format).
+- [x] **(Go)** Mesaj çerçeveleme + TCP segmentleri arası tampon (`Framer.Feed`).
+- [x] **(Go) Doğrulama:** Sonuç kolon+değerleri loglandı; iletim byte-identik (1163 B), veri bozulmadı.
+- [ ] **(Rust)** Aynı parser — benchmark aşamasında (Faz 6).
+- 📦 **Çıktı:** ✅ Sonuç setlerini "gören" ama dokunmayan proxy (Go).
+
+### FAZ 3 — Çekirdek PII Motoru (DB-agnostic) · Hafta 6–8
+- [ ] Arayüz: `(kolon adı, değer)` → `(PII mi?, maskeli değer)`.
+- [ ] Detektörler: **TC Kimlik** (checksum), **kredi kartı** (Luhn), **telefon**, **e-posta**, **IBAN**.
+- [ ] Kolon adı ipucu + değer doğrulaması kombinasyonu.
+- [ ] Konfig dosyası + her detektör için **birim testleri**.
+- 📦 **Çıktı:** Bağımsız, test edilmiş tespit kütüphanesi.
+
+### FAZ 4 — Entegrasyon: PostgreSQL Maskeleme · Hafta 8–10 · ⭐ MVP BİTİŞ
+- [ ] Motoru `DataRow` yeniden yazımına entegre et.
+- [ ] **Aynı-uzunlukta maske** (`5551234567`→`555*******`).
+- [ ] **Fail-open:** parse edilemeyen → aynen ilet.
+- [ ] Uçtan uca test.
+- 📦 **Çıktı:** Çalışan PostgreSQL PII maskeleme proxy'si = **MVP TAMAM.**
+
+### FAZ 5 — Go Tam Ürün + MySQL Adaptörü · Hafta 10–12
+- [ ] Go'da: transparan proxy + PostgreSQL adaptörü + çekirdek motor.
+- [ ] Go'da MySQL adaptörü (eklenti mimarisini kanıtlar).
+- 📦 **Çıktı:** Go tarafı tam ürün (2 DB, 1 motor).
+
+### FAZ 6 — Rust Veri Düzlemi + Benchmark · Hafta 12–14
+- [ ] Rust'ta PostgreSQL parse + maskeleme (Go ile aynı özellik seti).
+- [ ] **Go vs Rust benchmark:** latency, throughput, bellek, CPU grafikleri.
+- [ ] Stretch: TLS, binary format, 3. adaptör PoC.
+- 📦 **Çıktı:** Karşılaştırmalı benchmark raporu.
+
+### FAZ 7 — Dokümantasyon, Rapor & Demo · Hafta 14–16
+- [ ] Mimari dokümanı + diyagramlar + Go vs Rust analizi.
+- [ ] Final rapor / bitirme tezi + sunum + canlı demo scripti.
+- 📦 **Çıktı:** Rapor + sunum + çalışan demo.
+
+---
+
+## 4. Dizin Yapısı
+
+```
+verikalkani/
+├── rust/                     # Rust implementasyonu (veri düzlemi)
+│   ├── Cargo.toml
+│   └── src/
+│       ├── main.rs           # FAZ 1: transparan TCP proxy ✅
+│       ├── proxy/            #   bağlantı yönetimi
+│       ├── protocol/         #   PostgreSQL adaptörü
+│       └── engine/           #   PII motoru (detektörler + maskeleme)
+├── go/                       # Go implementasyonu (tam ürün) — Go kurulunca
+│   ├── go.mod
+│   ├── cmd/proxy/
+│   └── internal/
+│       ├── proxy/  protocol/{postgres,mysql}/  engine/detectors/
+├── deployments/
+│   └── seed/                 # postgres-init.sql, mysql-init.sql (sahte PII)
+├── benchmarks/               # Go vs Rust yük testleri + sonuçlar
+├── docs/                     # protocol-notes.md, mimari diyagramları
+├── shared/                   # ortak konfig şeması, test vektörleri
+├── docker-compose.yml        # PG + MySQL test ortamı
+├── ROADMAP.md
+└── README.md
+```
+
+---
+
+## 5. Correctness (Doğruluk) İlkeleri — Değişmez Kurallar
+
+1. **Emin değilsen dokunma (Fail-open):** Parse edilemeyen paket → aynen ilet, bozma.
+2. **Aynı-uzunlukta maske:** Byte sayısını koru → length alanlarını yeniden hesaplama.
+3. **Sadece sonuç setine dokun:** Auth, keepalive, transaction mesajları aynen geçsin.
+4. **Bağlantıyı asla düşürme:** En kötü senaryo bir verinin maskelenmemesi olsun.
+5. **Her detektör test edilmeli:** Yanlış pozitif ve yanlış negatif ayrı ayrı.
+
+---
+
+## 6. Risk Kaydı
+
+| Risk | Olasılık | Etki | Önlem |
+|---|---|---|---|
+| TLS'li bağlantıları okuyamama | Yüksek | Yüksek | MVP şifresizde; TLS stretch; raporda açıkla |
+| Binary/extended protocol (ORM'ler) | Yüksek | Orta | Önce text; binary'yi fail-open geç |
+| İki dil = 2x iş | Orta | Yüksek | Rust'ı veri düzlemiyle sınırla; ortak tasarım |
+| Kısmi paket / buffering | Orta | Yüksek | Faz 1'de sağlam çerçeveleme + test |
+| Kapsam şişmesi | Yüksek | Yüksek | 2 tam + 1 PoC adaptör; mimariyle iddia |
+| PII yanlış pozitif/negatif | Orta | Orta | Kolon adı + değer doğrulama; birim testi |
+
+---
+
+## 7. Akademik Katkı / Özgünlük
+
+1. **🏆 Go vs Rust performans karşılaştırması** — yüksek throughput'lu L7 proxy bağlamında latency/throughput/bellek/geliştirme eforu analizi. **(Başlıca bilimsel katkı.)**
+2. **Türkiye'ye özgü PII** — TC Kimlik ve TR IBAN doğrulama algoritmalarıyla tespit.
+3. **Protokolden bağımsız eklenti mimarisi** — tek motor, çok DB.
+4. **Fail-open güvenlik modeli** — veri bütünlüğünü koruyan tasarım.
+
+---
+
+## 8. Hemen Sonraki Adımlar
+
+1. [x] Repo iskeleti + Docker ortamı + Rust transparan proxy.
+2. [x] Docker ortamı ayağa kalktı, proxy üzerinden uçtan uca test geçti (Faz 1 doğrulandı, Rust+Go).
+3. [x] Go kuruldu (1.26.4) → Go workspace.
+4. [x] FAZ 2: PostgreSQL protokol parse'ı (`RowDescription` / `DataRow`) — Go, doğrulandı.
+5. [ ] **FAZ 3: Çekirdek PII motoru** (TC Kimlik, Luhn, telefon, e-posta, IBAN) + birim testleri.

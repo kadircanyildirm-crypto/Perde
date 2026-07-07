@@ -1,0 +1,16 @@
+[package]
+name = "verikalkani"
+version = "0.1.0"
+edition = "2021"
+description = "Şeffaf L7 veritabanı PII maskeleme proxy'si (Rust veri düzlemi)"
+
+[[bin]]
+name = "verikalkani"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "signal"] }
+
+[dev-dependencies]
+# Faz 1 uçtan uca testi için gerçek bir PostgreSQL istemcisi
+tokio-postgres = "0.7"
