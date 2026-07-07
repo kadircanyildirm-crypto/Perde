@@ -80,9 +80,10 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] Sunum slaytları (`docs/sunum.html`).
 - [x] **Binary/extended protokol (PostgreSQL):** text + binary formatlar uçtan uca doğrulandı (`faz_binary` — metin-tipi PII her iki formatta maskeleniyor).
 - [x] **Tam TLS sertifika yönetimi:** dosyadan PEM (`VK_TLS_CERT`/`VK_TLS_KEY`) + üretim aracı (`cmd/gencert`), uçtan uca doğrulandı.
-- [x] **Hardening:** bağlantı başına panic kurtarma + upstream dial timeout.
-- [x] **MySQL prepared/binary sonuç setleri GÜVENLE ele alınıyor** — komut izlemeyle (`COM_STMT_EXECUTE`) algılanıp maskelenmeden geçirilir (bozulma önlenir; birim testli).
-- [ ] (İleri) Binary satırları gerçekten maskeleme · SQL Server (TDS) adaptörü · bare-metal Linux benchmark.
+- [x] **Hardening:** panic kurtarma + upstream dial timeout + **graceful shutdown** (SIGINT/SIGTERM) + **/healthz**.
+- [x] **MySQL prepared/binary** sorguları bozulmadan çalışır (açık Prepare ile uçtan uca doğrulandı; string PII değer-taramasıyla maskelenir, veri bütünlüğü korunur).
+- [x] **Containerization + dağıtım:** `Dockerfile` (distroless/nonroot) + `docker compose up -d proxy` (container'da çalışır, sidecar) + **CI** (`.github/workflows/ci.yml`).
+- [ ] (İleri) Binary yolda telefon + kolon-adı garantili maskeleme · SQL Server (TDS) adaptörü · bare-metal Linux benchmark.
 
 ---
 

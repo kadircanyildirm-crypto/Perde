@@ -58,6 +58,27 @@ func main() {
 
 	fmt.Printf("\n✔ %d satır alındı.\n", count)
 	fmt.Println("ℹ  Bu istemci AÇIK veri çektiğini sanıyor; proxy PII'yı şeffafça maskeliyor.")
+
+	// --- Prepared-statement (BINARY protokol) güvenlik testi ---
+	// interpolateParams KAPALI -> go-sql-driver COM_STMT_EXECUTE (binary satır)
+	// kullanır. Proxy binary satırları algılayıp maskelemeden GÜVENLE geçirmeli;
+	// başarılı Scan = satır bozulmadı (correctness). (Binary satırlar henüz
+	// maskelenmiyor — bilinçli sınırlama; önemli olan bozulmaması.)
+	dsn2 := fmt.Sprintf("demo:demo@tcp(%s)/demo?charset=utf8mb4", target)
+	if db2, err := sql.Open("mysql", dsn2); err == nil {
+		defer db2.Close()
+		// Açık Prepare -> COM_STMT_PREPARE + COM_STMT_EXECUTE -> garantili BINARY satır.
+		if stmt, err := db2.Prepare("SELECT full_name, tc_kimlik FROM customers WHERE id = ?"); err == nil {
+			defer stmt.Close()
+			var name, tc string
+			if err := stmt.QueryRow(1).Scan(&name, &tc); err != nil {
+				fmt.Printf("\n✗ prepared (binary) sorgu HATASI: %v\n", err)
+			} else {
+				fmt.Printf("\n[prepared-statement / binary] id=1 -> %s / %s\n", name, tc)
+				fmt.Println("→ sorgu hatasız çalıştı, satır bozulmadı (binary güvenle ele alınıyor) ✔")
+			}
+		}
+	}
 }
 
 func getenv(key, def string) string {

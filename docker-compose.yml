@@ -30,3 +30,19 @@ services:
       - "3306:3306"
     volumes:
       - ./deployments/seed/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  # Proxy'nin container'da çalıştığı örnek (sidecar/gateway dağıtımı):
+  # postgres servisine compose ağı üzerinden bağlanır, host'a 6432 yayınlar.
+  # Başlatmak için: docker compose up -d proxy   (imajı Dockerfile'dan derler)
+  proxy:
+    build: .
+    container_name: verikalkani-proxy
+    environment:
+      VK_LISTEN: "0.0.0.0:6432"
+      VK_UPSTREAM: "postgres:5432"
+      VK_METRICS: "0.0.0.0:19091"
+    ports:
+      - "6432:6432"
+      - "19091:19091"
+    depends_on:
+      - postgres

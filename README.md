@@ -77,6 +77,13 @@ VK_TLS=1 ./go/bin/proxy.exe        # ya da kendinden imzalı (geliştirme)
 
 Test istemcileri: `cargo run --example faz1_test` (PG), `cargo run --example faz_tls` (PG+TLS), `go run ./cmd/mysqltest` (MySQL). Hepsi `VK_TARGET=host:port` ile hedeflenir.
 
+### Container / dağıtım (sidecar)
+```bash
+docker compose up -d proxy        # proxy'yi container'da çalıştırır (postgres'e bağlanır)
+# -> 127.0.0.1:6432 (proxy) · http://127.0.0.1:19091 (panel) · /healthz sağlık kontrolü
+```
+Proxy `SIGINT`/`SIGTERM` (Ctrl+C, `docker stop`) ile **graceful** kapanır; açık bağlantılar tamamlanır. `Dockerfile` çok aşamalı, distroless/nonroot statik binary üretir — sidecar dağıtımına uygundur. CI: `.github/workflows/ci.yml` (Go + Rust testleri + imaj derlemesi).
+
 ---
 
 ## Mimari

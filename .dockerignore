@@ -1,0 +1,9 @@
+.git
+rust/
+go/bin/
+**/*.exe
+docs/
+benchmarks/
+scripts/
+*.pem
+*.local

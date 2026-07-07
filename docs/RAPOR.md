@@ -241,11 +241,14 @@ kullanılabilirliğini düşürmemesini sağlar.
   bu tiplerin (varchar/text/char) binary kodlaması string byte'larının kendisidir
   ve maskeleme kolon adına göre yapıldığından format fark etmez. `faz_binary`
   örneğiyle hem text (`simple_query`) hem binary (`query`) yolları uçtan uca
-  doğrulanmıştır. MySQL prepared-statement (COM_STMT_EXECUTE) binary sonuç
-  setleri ise client komutları izlenerek **algılanır ve maskelenmeden GÜVENLE
-  geçirilir** — böylece binary satırların yanlış ayrıştırılıp bozulması önlenir
-  (`WatchClient` + `BinaryNext`, birim testli). **Kalan boşluk:** bu binary
-  satırları gerçekten maskelemek ve metin-DIŞI tiplerde saklanan PII (gelecek çalışma).
+  doğrulanmıştır. MySQL prepared-statement (COM_STMT_EXECUTE) **binary** sorguları da
+  **bozulmadan çalışır** — açık `Prepare` ile uçtan uca doğrulandı. Binary protokolde
+  string kolonlar da length-encoded olduğundan, güçlü doğrulayıcılı PII (TC/kart/IBAN/
+  e-posta) bu satırlarda da değer-taramasıyla maskelenir; ayrıca client komutları
+  izlenerek binary sonuç setleri algılanabilir (`WatchClient`+`BinaryNext`, güvenlik
+  ağı, birim testli). Her durumda **veri bütünlüğü korunur** (aynı-uzunlukta maske).
+  **Kalan boşluk:** binary yolda telefon ve kolon-adına göre garantili maskeleme,
+  metin-DIŞI tiplerde saklanan PII (gelecek çalışma).
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**

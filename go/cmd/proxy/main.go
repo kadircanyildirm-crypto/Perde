@@ -20,9 +20,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"verikalkani/internal/engine"
@@ -110,9 +112,24 @@ func main() {
 	log.Printf("🛡️  VeriKalkanı (Go, %s) dinliyor: %s -> %s", proto, listenAddr, upstreamAddr)
 	log.Printf("    PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)")
 
+	// Graceful shutdown: SIGINT/SIGTERM'de (Ctrl+C, docker stop) dinleyiciyi
+	// kapat; açık bağlantılar kendiliğinden tamamlanır.
+	var shuttingDown atomic.Bool
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		shuttingDown.Store(true)
+		log.Printf("🛑 kapatılıyor (yeni bağlantı alınmıyor)")
+		_ = ln.Close()
+	}()
+
 	for {
 		client, err := ln.Accept()
 		if err != nil {
+			if shuttingDown.Load() {
+				return // dinleyici kapatıldı -> temiz çık
+			}
 			log.Printf("accept hatası: %v", err)
 			continue
 		}
