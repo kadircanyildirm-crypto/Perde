@@ -172,6 +172,40 @@ var numericOIDs = map[uint32]bool{
 
 func isNumericOID(oid uint32) bool { return numericOIDs[oid] }
 
+// ReadStartupUser, PostgreSQL StartupMessage'ı okur, "user" parametresini çıkarır
+// ve mesajın ham byte'larını (upstream'e iletmek için) döndürür. İlk mesaj
+// SSLRequest/GSSRequest gibi özel bir istekse ok=false döner (kullanıcı yok, ilet).
+//
+// StartupMessage: | uzunluk(4) | protokol(4) | key\0value\0... | \0 |
+func ReadStartupUser(r io.Reader) (user string, raw []byte, ok bool, err error) {
+	hdr := make([]byte, 4)
+	if _, err = io.ReadFull(r, hdr); err != nil {
+		return "", nil, false, err
+	}
+	length := int(binary.BigEndian.Uint32(hdr))
+	if length < 8 || length > 1<<20 { // anlamsız -> parse etme, aynen ilet
+		return "", hdr, false, nil
+	}
+	body := make([]byte, length-4)
+	if _, err = io.ReadFull(r, body); err != nil {
+		return "", nil, false, err
+	}
+	raw = append(hdr, body...)
+
+	code := binary.BigEndian.Uint32(body[0:4])
+	if code == 80877103 || code == 80877104 { // SSLRequest / GSSENCRequest
+		return "", raw, false, nil
+	}
+	// protokol(4) sonrası key\0value\0 çiftleri; "user" ara.
+	parts := bytes.Split(body[4:], []byte{0})
+	for i := 0; i+1 < len(parts); i += 2 {
+		if string(parts[i]) == "user" {
+			return string(parts[i+1]), raw, true, nil
+		}
+	}
+	return "", raw, true, nil
+}
+
 // maskDataRow satırdaki değerleri gezip hassas olanları YERİNDE maskeler.
 // Gövde: kolonSayısı(2) + her değer için: uzunluk(4, -1=NULL) + değerByte'ları.
 func (p *Processor) maskDataRow(body []byte) {

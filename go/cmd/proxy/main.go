@@ -53,10 +53,10 @@ var upstreamInsecure = os.Getenv("VK_UPSTREAM_TLS_INSECURE") != ""
 // strict true ise maskelenemeyen (fail-open) veride bağlantı kapatılır (G-02).
 var strict = os.Getenv("VK_STRICT") != ""
 
-// currentEngine hot-reload için atomik motor işaretçisidir. SIGHUP veya
-// POST /reload ile config yeniden yüklenir; yeni bağlantılar yeni motoru kullanır
-// (zero-downtime). Yükleme hatasında eski motor korunur.
-var currentEngine atomic.Pointer[engine.Engine]
+// currentPolicy hot-reload için atomik politika işaretçisidir (kullanıcı→rol→motor).
+// SIGHUP veya POST /reload ile yeniden yüklenir; yeni bağlantılar yeni politikayı
+// kullanır (zero-downtime). Yükleme hatasında eski politika korunur.
+var currentPolicy atomic.Pointer[engine.Policy]
 
 func reloadEngine() {
 	cfgPath := os.Getenv("VK_CONFIG")
@@ -69,12 +69,12 @@ func reloadEngine() {
 		log.Printf("↻ config yükleme hatası (eski korunuyor): %v", err)
 		return
 	}
-	e, err := c.EngineForRole(os.Getenv("VK_ROLE"))
+	pol, err := c.Policy(os.Getenv("VK_ROLE"))
 	if err != nil {
-		log.Printf("↻ rol hatası (eski korunuyor): %v", err)
+		log.Printf("↻ politika hatası (eski korunuyor): %v", err)
 		return
 	}
-	currentEngine.Store(e)
+	currentPolicy.Store(pol)
 	log.Printf("↻ config yeniden yüklendi: %s", cfgPath)
 }
 
@@ -124,24 +124,20 @@ func main() {
 
 	// PII motoru (salt okunur -> tüm bağlantılarda paylaşılabilir).
 	// VK_CONFIG verilmişse kurallar dosyadan yüklenir; yoksa varsayılan.
-	eng := engine.Default()
+	pol := engine.DefaultPolicy()
 	if cfgPath := os.Getenv("VK_CONFIG"); cfgPath != "" {
 		c, err := engine.LoadConfig(cfgPath)
 		if err != nil {
 			log.Fatalf("konfig yükleme hatası (%s): %v", cfgPath, err)
 		}
-		role := os.Getenv("VK_ROLE")
-		e, err := c.EngineForRole(role)
+		p, err := c.Policy(os.Getenv("VK_ROLE"))
 		if err != nil {
-			log.Fatalf("rol hatası: %v", err)
+			log.Fatalf("politika hatası: %v", err)
 		}
-		eng = e
-		if role == "" {
-			role = "(varsayılan)"
-		}
-		log.Printf("    konfig: %s · rol: %s", cfgPath, role)
+		pol = p
+		log.Printf("    konfig: %s · kullanıcı-rol eşlemesi: %d kayıt", cfgPath, len(c.UserRoles))
 	}
-	currentEngine.Store(eng) // hot-reload için atomik işaretçiye al
+	currentPolicy.Store(pol) // hot-reload için atomik işaretçiye al
 
 	// TLS-terminating mod: şifreli (sslmode=require) istemci bağlantılarını da
 	// çözüp maskele. VK_TLS_CERT + VK_TLS_KEY verilirse üretim sertifikası
@@ -308,9 +304,28 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		}
 	}
 
-	// db->client yönü için protokole uygun adaptörü seç. Motor hot-reload için
-	// atomik işaretçiden okunur (yeni bağlantı = güncel config).
-	eng := currentEngine.Load()
+	// Kullanıcıdan türetilmiş rol (PostgreSQL): StartupMessage'ı oku, "user"ı
+	// çıkar, upstream'e ilet; motoru bağlanan kullanıcıya göre seç. Motor
+	// hot-reload için atomik politika işaretçisinden okunur.
+	pol := currentPolicy.Load()
+	var eng *engine.Engine
+	if proto == "postgres" {
+		user, raw, ok, rerr := pgproto.ReadStartupUser(client)
+		if rerr != nil {
+			log.Printf("✗ startup okuma (%s): %v", peer, rerr)
+			return
+		}
+		if _, werr := server.Write(raw); werr != nil { // startup'ı DB'ye ilet
+			return
+		}
+		if ok && user != "" {
+			eng = pol.EngineForUser(user)
+		} else {
+			eng = pol.EngineForUser("")
+		}
+	} else {
+		eng = pol.EngineForUser("")
+	}
 	var binaryNext atomic.Bool // sadece MySQL: sonraki sonuç seti binary mi?
 	onFailOpen := func() { met.OnFailOpen() }
 	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen, met)

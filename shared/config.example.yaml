@@ -27,4 +27,11 @@ roles:
   admin:                # yönetici: hiçbir şey maskelenmez
     mask: []
 
+# user_roles: bağlanan veritabanı kullanıcısına göre rol (StartupMessage'dan
+# türetilir). Kullanıcı burada yoksa default_role uygulanır. Böylece tek proxy,
+# farklı uygulamalara/kullanıcılara farklı maskeleme politikası uygular.
+user_roles:
+  reporting_app: analyst
+  admin_user: admin
+
 default_role: developer

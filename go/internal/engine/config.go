@@ -20,6 +20,54 @@ type Config struct {
 	Roles map[string]RolePolicy `json:"roles" yaml:"roles"`
 	// DefaultRole: VK_ROLE verilmediğinde kullanılacak rol.
 	DefaultRole string `json:"default_role" yaml:"default_role"`
+	// UserRoles: veritabanı kullanıcı adı -> rol. Bağlanan kullanıcıya göre
+	// politika seçmek için (StartupMessage'dan türetilir).
+	UserRoles map[string]string `json:"user_roles" yaml:"user_roles"`
+}
+
+// Policy, kullanıcı→rol→motor eşlemesini önceden kurulmuş motorlarla tutar.
+// EngineForUser eşzamanlı güvenle çağrılabilir (salt okunur).
+type Policy struct {
+	userRoles map[string]string
+	engines   map[string]*Engine // rol -> motor
+	fallback  *Engine            // kullanıcı eşleşmezse
+}
+
+// DefaultPolicy, kullanıcı/rol ayrımı olmayan (her tespiti maskeleyen) politika.
+func DefaultPolicy() *Policy {
+	return &Policy{fallback: Default()}
+}
+
+// Policy, config'den kullanıcı-farkında bir politika kurar. fallbackRole boşsa
+// DefaultRole kullanılır.
+func (c *Config) Policy(fallbackRole string) (*Policy, error) {
+	p := &Policy{userRoles: c.UserRoles, engines: make(map[string]*Engine, len(c.Roles))}
+	for role := range c.Roles {
+		e, err := c.EngineForRole(role)
+		if err != nil {
+			return nil, err
+		}
+		p.engines[role] = e
+	}
+	f, err := c.EngineForRole(fallbackRole)
+	if err != nil {
+		return nil, err
+	}
+	p.fallback = f
+	return p, nil
+}
+
+// EngineForUser, kullanıcıya karşılık gelen motoru döndürür (yoksa fallback).
+func (p *Policy) EngineForUser(user string) *Engine {
+	if p == nil {
+		return Default()
+	}
+	if role, ok := p.userRoles[user]; ok {
+		if e, ok := p.engines[role]; ok {
+			return e
+		}
+	}
+	return p.fallback
 }
 
 // RolePolicy bir rolün hangi PII türlerini maskeleyeceğini belirtir.
