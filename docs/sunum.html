@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriKalkanı — Sunum</title>
+<style>
+  :root{--bg:#0b1220;--fg:#e6edf3;--mut:#93a4b8;--acc:#34d399;--acc2:#60a5fa;--card:#111c2e;--bd:#243247}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:system-ui,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+  .deck{height:100vh;overflow:hidden;position:relative}
+  .slide{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;
+    padding:6vh 9vw;animation:fade .35s ease}
+  .slide.active{display:flex}
+  @keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  h1{font-size:clamp(2rem,5vw,3.4rem);margin:0 0 .4em;line-height:1.1}
+  h2{font-size:clamp(1.4rem,3.4vw,2.2rem);margin:0 0 .7em;color:var(--acc2)}
+  p,li{font-size:clamp(1rem,1.9vw,1.35rem);line-height:1.55;color:var(--fg)}
+  .mut{color:var(--mut)}
+  ul{margin:.2em 0;padding-left:1.2em}
+  li{margin:.35em 0}
+  .tag{display:inline-block;background:var(--card);border:1px solid var(--bd);border-radius:999px;
+    padding:.25em .8em;font-size:.85rem;color:var(--acc);margin:.2em .3em .2em 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem;margin-top:.6em}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:1.1rem 1.3rem}
+  .card .k{color:var(--mut);font-size:.8rem;text-transform:uppercase;letter-spacing:.05em}
+  .card .v{font-size:1.9rem;font-weight:700;margin-top:.2em}
+  .v.good{color:var(--acc)}
+  table{border-collapse:collapse;margin-top:.5em;font-size:clamp(.9rem,1.7vw,1.2rem)}
+  th,td{border:1px solid var(--bd);padding:.5em .9em;text-align:left}
+  th{color:var(--acc2)} td.good{color:var(--acc);font-weight:600}
+  code,.mono{font-family:'Cascadia Code',Consolas,monospace}
+  .mono{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:1rem 1.2rem;
+    font-size:clamp(.8rem,1.5vw,1.05rem);white-space:pre;overflow:auto;color:#cbd5e1}
+  .flow{font-size:clamp(.85rem,1.7vw,1.15rem);color:var(--mut)}
+  .big{font-size:clamp(1.3rem,3vw,2rem);color:var(--acc);font-weight:600}
+  .foot{position:absolute;bottom:2.5vh;left:9vw;right:9vw;display:flex;justify-content:space-between;
+    color:var(--mut);font-size:.85rem;border-top:1px solid var(--bd);padding-top:.6em}
+  .bar{position:absolute;top:0;left:0;height:4px;background:var(--acc);transition:width .3s}
+  .hint{position:absolute;bottom:2.5vh;left:50%;transform:translateX(-50%);color:#3b4a5f;font-size:.8rem}
+</style>
+</head>
+<body>
+<div class="bar" id="bar"></div>
+<div class="deck" id="deck">
+
+  <section class="slide">
+    <div class="mut" style="letter-spacing:.2em">DÖNEM / BİTİRME PROJESİ · 2026</div>
+    <h1>🛡️ VeriKalkanı</h1>
+    <p class="big">Şeffaf L7 Veritabanı PII Maskeleme Proxy'si</p>
+    <p class="mut">Uygulama açık veri çektiğini sanır — eline maskelenmiş veri geçer.</p>
+    <div style="margin-top:1em">
+      <span class="tag">PostgreSQL</span><span class="tag">MySQL</span><span class="tag">MongoDB</span>
+      <span class="tag">Go</span><span class="tag">Rust</span><span class="tag">TLS</span>
+    </div>
+    <p class="mut" style="margin-top:1.5em">Kadir Can Yıldırım</p>
+  </section>
+
+  <section class="slide">
+    <h2>Problem</h2>
+    <ul>
+      <li>Geliştiriciler, test ekipleri ve 3. taraf araçlar sık sık <b>üretim benzeri veriye</b> erişir.</li>
+      <li>Basit bir <code>SELECT</code>, gerçek <b>TC Kimlik, kredi kartı, IBAN</b> döndürebilir.</li>
+      <li><b>KVKK / GDPR</b> açısından ciddi mahremiyet riski.</li>
+      <li>Geleneksel çözümler: uygulama kodunu değiştir (maliyetli) ya da ayrı maskeli görünümler tut.</li>
+    </ul>
+    <p class="big" style="margin-top:.8em">Ya kodu hiç değiştirmeden, ağ katmanında çözebilseydik?</p>
+  </section>
+
+  <section class="slide">
+    <h2>Fikir: Araya Giren Şeffaf Duvar</h2>
+    <div class="mono flow">[Uygulama] ──▶ [VeriKalkanı Proxy] ──▶ [Veritabanı]
+   "555*******"        maskeler            "5551234567"
+             ◀── maskeli ───┘  ◀── açık ───┘</div>
+    <ul>
+      <li>Proxy, uygulama↔DB arasındaki <b>TCP trafiğini</b> dinler.</li>
+      <li>DB'den dönen sonuç setindeki hassas alanları <b>gerçek zamanlı maskeler</b>.</li>
+      <li>Uygulamada tek değişiklik: bağlantı adresini proxy'ye çevir.</li>
+    </ul>
+  </section>
+
+  <section class="slide">
+    <h2>Mimari: İki Katman</h2>
+    <div class="mono">┌───────────────────────────────────────────┐
+│  PROTOKOL ADAPTÖRLERİ  (DB'ye özgü)         │
+│  [PostgreSQL] [MySQL] [MongoDB] ...         │ ← eklenti
+└──────────────────┬────────────────────────┘
+                   │  ortak arayüz: Feed()/Flush()
+┌──────────────────▼────────────────────────┐
+│  ÇEKİRDEK PII MOTORU  (DB'den bağımsız)     │
+│  Tespit + Maskeleme — bir kere yazılır      │
+└───────────────────────────────────────────┘</div>
+    <p><b>"Tüm veritabanları" iddiası:</b> yeni DB = yeni adaptör; motor hiç değişmez.</p>
+  </section>
+
+  <section class="slide">
+    <h2>Çekirdek PII Motoru</h2>
+    <p>Ağ/protokol/DB bilmez. <code>Mask(kolon, değer) → maskeli değer</code></p>
+    <div class="grid">
+      <div class="card"><div class="k">TC Kimlik</div><div class="v good">11 hane + checksum</div></div>
+      <div class="card"><div class="k">Kredi Kartı</div><div class="v good">Luhn</div></div>
+      <div class="card"><div class="k">TR IBAN</div><div class="v good">mod-97</div></div>
+      <div class="card"><div class="k">E-posta / Telefon</div><div class="v good">desen</div></div>
+    </div>
+    <ul>
+      <li>İki tespit yolu: <b>kolon-adı kuralı</b> (deterministik) + <b>değer taraması</b> (checksum'lı).</li>
+      <li>Her detektör birim testli (Go 15+, Rust 6 test).</li>
+    </ul>
+  </section>
+
+  <section class="slide">
+    <h2>Protokol Adaptörleri: 3 Protokol, 1 Motor</h2>
+    <div class="grid">
+      <div class="card"><div class="k">PostgreSQL</div><div class="v">Tam</div><p class="mut">Typed mesajlar (RowDescription/DataRow)</p></div>
+      <div class="card"><div class="k">MySQL</div><div class="v">Tam</div><p class="mut">Durum makinesi + length-encoded satırlar</p></div>
+      <div class="card"><div class="k">MongoDB</div><div class="v">PoC</div><p class="mut">OP_MSG + özyinelemeli BSON</p></div>
+    </div>
+    <p style="margin-top:.6em">SQL, NoSQL, binary — hepsi <b>aynı çekirdek motoru</b> ve <b>aynı Feed/Flush arayüzünü</b> kullanır. Genişletilebilirlik kanıtlandı.</p>
+  </section>
+
+  <section class="slide">
+    <h2>Doğruluk (Correctness) İlkeleri</h2>
+    <div class="grid">
+      <div class="card"><div class="k">Aynı-uzunlukta maske</div><p><code>5551234567 → 555*******</code><br>Byte sayısı korunur → paketin uzunluk alanı değişmez → <b>paket bozulmaz</b>.</p></div>
+      <div class="card"><div class="k">Fail-open</div><p>"Emin değilsen dokunma": anlaşılmayan/kısmi paket <b>aynen iletilir</b>. En kötü senaryo bir verinin maskelenmemesidir — bağlantı asla kopmaz.</p></div>
+    </div>
+    <p class="mut" style="margin-top:.6em">Kısmi-paket tamponlama, byte-byte besleme stres testleriyle doğrulandı.</p>
+  </section>
+
+  <section class="slide">
+    <h2>🏆 Go vs Rust — Başlıca Katkı</h2>
+    <p class="mut">Aynı mimari iki dilde; FFI yok, adil karşılaştırma.</p>
+    <table>
+      <tr><th>Ölçüt</th><th>Go proxy</th><th>Rust proxy</th><th>Sonuç</th></tr>
+      <tr><td>Gecikme ek yükü (tek bağlantı)</td><td>+640 µs</td><td class="good">+239 µs</td><td>Rust 2.7× az</td></tr>
+      <tr><td>Throughput (16 bağlantı)</td><td>~2926 qps</td><td class="good">~3623 qps</td><td>Rust +%24</td></tr>
+      <tr><td>p99 kuyruk gecikmesi</td><td>~10.2 ms</td><td class="good">~8.7 ms</td><td>Rust +%15</td></tr>
+      <tr><td>Bellek (yük altında)</td><td>15.7 MB</td><td class="good">5.8 MB</td><td>Rust 2.7× az</td></tr>
+      <tr><td>CPU süresi</td><td>17.0 s</td><td class="good">7.6 s</td><td>Rust 2.2× az</td></tr>
+    </table>
+    <p class="mut" style="margin-top:.5em">Neden: Rust'ta GC yok + hot path'te az tahsis. Göreli karşılaştırma anlamlı (Docker/Windows tabanı yüksek).</p>
+  </section>
+
+  <section class="slide">
+    <h2>Özellikler</h2>
+    <div class="grid">
+      <div class="card"><div class="k">TLS-terminating</div><p>Şifreli (sslmode=require) bağlantıları da çözüp maskeler, yeniden şifreler.</p></div>
+      <div class="card"><div class="k">Rol-tabanlı maskeleme</div><p>developer / analyst / admin — her rol farklı politika (YAML konfig).</p></div>
+      <div class="card"><div class="k">Canlı web paneli</div><p>Bağlantı, maskelenen satır/değer, byte sayaçları — gerçek zamanlı.</p></div>
+      <div class="card"><div class="k">Harici konfig</div><p>JSON/YAML kural dosyası — koddan bağımsız.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <h2>Demo: Öncesi / Sonrası</h2>
+    <p class="mut">Aynı sorgu — doğrudan DB vs proxy üzerinden:</p>
+    <div class="mono">DOĞRUDAN:  tc_kimlik=10000000146  credit_card=4111111111111111  email=ahmet@example.com
+PROXY  :   tc_kimlik=100******46  credit_card=************1111  email=a****@example.com</div>
+    <p>Uygulama farkı anlamaz; veri bozulmaz (byte sayısı aynı). PostgreSQL, MySQL ve MongoDB için tek komutla: <code>scripts\demo.ps1</code></p>
+  </section>
+
+  <section class="slide">
+    <h2>Sonuç ve Katkılar</h2>
+    <ul>
+      <li>✅ Çalışan, şeffaf, protokolden bağımsız PII maskeleme proxy'si (3 protokol, 1 motor).</li>
+      <li>✅ Türkiye'ye özgü PII: TC Kimlik checksum + TR IBAN mod-97.</li>
+      <li>✅ <b>Go vs Rust</b> karşılaştırması: Rust ~2.7× az gecikme/bellek — ölçülmüş, dürüst sınırlamalarıyla.</li>
+      <li>✅ Paket bütünlüğünü koruyan aynı-uzunlukta maske + fail-open güvenlik modeli.</li>
+    </ul>
+    <p class="mut">Gelecek: binary/extended protocol, tam TLS sertifika yönetimi, üretim hardening.</p>
+    <p class="big" style="margin-top:.6em">Teşekkürler — Sorular?</p>
+  </section>
+
+</div>
+<div class="foot"><span>🛡️ VeriKalkanı</span><span id="pg"></span></div>
+<div class="hint">← → ok tuşları veya boşluk ile gezin</div>
+<script>
+  const slides=[...document.querySelectorAll('.slide')];
+  let i=0;
+  function show(n){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach((s,k)=>s.classList.toggle('active',k===i));
+    document.getElementById('pg').textContent=(i+1)+' / '+slides.length;
+    document.getElementById('bar').style.width=((i+1)/slides.length*100)+'%';
+  }
+  addEventListener('keydown',e=>{
+    if(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)){show(i+1);e.preventDefault()}
+    if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){show(i-1);e.preventDefault()}
+    if(e.key==='Home')show(0); if(e.key==='End')show(slides.length-1);
+  });
+  addEventListener('click',e=>{ if(e.clientX>innerWidth*0.5)show(i+1);else show(i-1); });
+  show(0);
+</script>
+</body>
+</html>

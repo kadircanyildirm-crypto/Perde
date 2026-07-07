@@ -77,7 +77,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] Eşzamanlı throughput/p99 · Bellek/CPU profili · **Web izleme paneli** (`VK_METRICS`, canlı HTML).
 - [x] YAML konfig + rol-tabanlı maskeleme (`VK_ROLE`).
 - [x] **3. adaptör PoC: MongoDB** (`internal/mongo`) — NoSQL/BSON, özyinelemeli, aynı motor (birim testli). Artık **3 protokol, 1 motor** (2 tam + 1 PoC — orijinal plan tamamlandı).
-- [ ] Extended/binary protocol · sunum slaytları.
+- [x] Sunum slaytları (`docs/sunum.html`).
+- [ ] Extended/binary protocol · tam TLS sertifika yönetimi (üretim).
 
 ---
 
@@ -161,8 +162,8 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] Mimari dokümanı + Go vs Rust analizi (`docs/RAPOR.md` — akademik rapor taslağı).
 - [x] Canlı demo scripti (`scripts/demo.ps1`).
 - [x] Protokol notları (`docs/protocol-notes.md`), benchmark raporu (`benchmarks/results.md`).
-- [ ] Sunum slaytları (rapordan türetilebilir).
-- 📦 **Çıktı:** ✅ Rapor taslağı + çalışan demo + benchmark.
+- [x] Sunum slaytları (`docs/sunum.html` — tarayıcıda gezilen 12 slayt).
+- 📦 **Çıktı:** ✅ Rapor taslağı + slaytlar + çalışan demo + benchmark.
 
 ---
 
