@@ -46,6 +46,10 @@ var logValues = os.Getenv("VK_LOG_VALUES") != ""
 var maxConns = envInt("VK_MAX_CONNS", 0)                                  // 0 = sınırsız
 var idleTimeout = time.Duration(envInt("VK_IDLE_TIMEOUT", 0)) * time.Second // 0 = kapalı
 
+// Upstream (proxy→DB) TLS ayarları (G-08). Sadece PostgreSQL.
+var upstreamTLS = os.Getenv("VK_UPSTREAM_TLS") != ""
+var upstreamInsecure = os.Getenv("VK_UPSTREAM_TLS_INSECURE") != ""
+
 func envInt(key string, def int) int {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -231,6 +235,17 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 	}
 	defer server.Close()
 	setNoDelay(server)
+
+	// G-08: upstream (proxy→DB) TLS — sadece PostgreSQL.
+	if upstreamTLS && proto == "postgres" {
+		host, _, _ := net.SplitHostPort(upstreamAddr)
+		s, terr := upgradeUpstreamTLS(server, host, upstreamInsecure)
+		if terr != nil {
+			log.Printf("✗ upstream TLS (%s): %v", peer, terr)
+			return
+		}
+		server = s
+	}
 
 	// G-07: idle timeout -> her iki yönde okuma/yazma deadline'ı (slowloris önleme).
 	if idleTimeout > 0 {

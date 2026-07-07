@@ -54,7 +54,12 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 | `VK_ROLE` | — | Rol-tabanlı maskeleme (ör. `analyst`, `admin`) — config'deki role bağlı |
 | `VK_TLS` | — | `1` ise TLS-terminating mod (PostgreSQL) |
 | `VK_TLS_CERT` / `VK_TLS_KEY` | — | Üretim için PEM sertifika+anahtar (yoksa kendinden imzalı) |
+| `VK_UPSTREAM_TLS` | — | `1` ise proxy→DB bağlantısı da TLS (PostgreSQL); `VK_UPSTREAM_TLS_INSECURE=1` doğrulamayı kapatır |
+| `VK_MAX_CONNS` | `0` | Eşzamanlı bağlantı limiti (0=sınırsız) — DoS koruması |
+| `VK_IDLE_TIMEOUT` | `0` | Saniye cinsinden idle timeout (0=kapalı) — slowloris koruması |
 | `VK_METRICS` | — | Adres verilirse canlı web paneli açar (ör. `127.0.0.1:19091`) |
+| `VK_METRICS_TOKEN` | — | Panel/`/metrics` için erişim token'ı (boşsa korumasız) |
+| `VK_LOG_VALUES` | — | `1` ise satır loglarında ham değerler (güvensiz; varsayılan kapalı) |
 | `VK_QUIET` | — | `1` ise satır-başı loglamayı kapatır |
 
 > **Canlı panel:** `VK_METRICS=127.0.0.1:19091 ./go/bin/proxy.exe` → tarayıcıda `http://127.0.0.1:19091` (bağlantı, maskelenen satır/değer, byte sayaçları; 1 sn'de bir güncellenir). JSON: `/metrics`.

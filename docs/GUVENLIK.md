@@ -180,9 +180,13 @@ Adaptörler güvenilmez binary işliyor; sınır kontrolleri var ama fuzz yok.
 - [x] **G-06:** Mesaj boyutu sınırı 64MB→16MB; aşımda **bağlantı kapatılır** (fail-closed) — pgproto/myproto/mongo.
 - [x] **G-07:** `VK_IDLE_TIMEOUT` — her okuma/yazmadan önce deadline (`idleConn`), slowloris önleme.
 
-**Aşama 3 — Şifreleme**
-- [ ] G-08: `VK_UPSTREAM_TLS` (proxy→DB TLS).
-- [ ] G-09/G-14: Üretim CA sertifikası + `verify-full` belgeleme; sertifika kalitesi.
+**Aşama 3 — Şifreleme** ✅
+- [x] **G-08:** `VK_UPSTREAM_TLS` — proxy→DB TLS (PG SSLRequest ile). Upstream TLS'i
+      reddederse **fail-closed** (düz metne düşmez) — doğrulandı.
+- [x] **G-14:** Sertifika kalitesi — rastgele 128-bit seri no + 90 gün ömür.
+- [x] **G-09:** Belgeleme — üretimde istemci `sslmode=verify-full` + `sslrootcert`
+      (gerçek CA) kullanmalı; `VK_TLS_CERT` gerçek CA sertifikasını destekler.
+      (İstemci tarafı sunucudan zorlanamaz; kılavuz + gerçek-cert desteği sağlandı.)
 
 **Aşama 4 — Maskeleme güvencesini güçlendir (en zor)**
 - [ ] G-02: "Sıkı mod" (fail-closed) seçeneği + fail-open metrik/uyarı.

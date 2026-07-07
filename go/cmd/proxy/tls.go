@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 
@@ -25,6 +26,34 @@ func selfSignedTLS() (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
+}
+
+// upgradeUpstreamTLS, PostgreSQL upstream bağlantısını TLS'e yükseltir (G-08:
+// proxy→DB şifreleme). PG SSLRequest gönderir; DB 'S' derse TLS handshake yapar.
+// insecure=true sunucu sertifikasını doğrulamaz (kendinden imzalı DB için).
+func upgradeUpstreamTLS(conn net.Conn, serverName string, insecure bool) (net.Conn, error) {
+	req := make([]byte, 8)
+	binary.BigEndian.PutUint32(req[0:4], 8)
+	binary.BigEndian.PutUint32(req[4:8], pgSSLRequestCode)
+	if _, err := conn.Write(req); err != nil {
+		return conn, err
+	}
+	resp := make([]byte, 1)
+	if _, err := io.ReadFull(conn, resp); err != nil {
+		return conn, err
+	}
+	if resp[0] != 'S' {
+		return conn, fmt.Errorf("upstream TLS'i reddetti (yanıt %q)", resp[0])
+	}
+	tlsConn := tls.Client(conn, &tls.Config{
+		ServerName:         serverName,
+		InsecureSkipVerify: insecure, //nolint (kendinden imzalı DB için opsiyonel)
+		MinVersion:         tls.VersionTLS12,
+	})
+	if err := tlsConn.Handshake(); err != nil {
+		return conn, err
+	}
+	return tlsConn, nil
 }
 
 // loadTLS, dosyadan PEM sertifika + anahtar yükler (üretim sertifika yönetimi).
