@@ -6,6 +6,7 @@
 package metrics
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"sync/atomic"
@@ -71,25 +72,50 @@ func (m *Metrics) snap() snapshot {
 }
 
 // Handler /metrics (JSON) ve / (canlı HTML panel) sunar.
-func (m *Metrics) Handler() http.Handler {
+// Handler /healthz, /metrics ve / (panel) sunar. token boş değilse /metrics ve /
+// için Bearer token veya ?token=... zorunludur (G-11). /healthz her zaman açıktır.
+func (m *Metrics) Handler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if token != "" && !authorized(r, token) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				http.Error(w, "yetkisiz", http.StatusUnauthorized)
+				return
+			}
+			h(w, r)
+		}
+	}
+
+	mux.HandleFunc("/metrics", auth(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.snap())
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/", auth(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(dashboardHTML))
-	})
+	}))
 	return mux
+}
+
+// authorized token'ı sabit-zamanlı karşılaştırır (timing sızıntısını önler).
+func authorized(r *http.Request, token string) bool {
+	provided := r.URL.Query().Get("token")
+	if provided == "" {
+		if h := r.Header.Get("Authorization"); len(h) > 7 && h[:7] == "Bearer " {
+			provided = h[7:]
+		}
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
 }
 
 const dashboardHTML = `<!doctype html><html lang="tr"><head><meta charset="utf-8">

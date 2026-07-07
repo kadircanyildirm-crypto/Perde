@@ -37,6 +37,10 @@ import (
 // quiet true ise satır-başı loglama kapatılır (benchmark için adil ölçüm).
 var quiet = os.Getenv("VK_QUIET") != ""
 
+// logValues true ise satır loglarında ham değerler gösterilir. G-12 gereği
+// VARSAYILAN KAPALI — loglara PII sızmasını önler; yalnız hata ayıklama için açın.
+var logValues = os.Getenv("VK_LOG_VALUES") != ""
+
 // streamProc, bir DB->client akışını işleyen protokol adaptörünün ortak arayüzü.
 // Hem pgproto.Processor hem myproto.Processor bunu sağlar (eklenti noktası).
 type streamProc interface {
@@ -97,7 +101,7 @@ func main() {
 		met = metrics.New()
 		go func() {
 			log.Printf("    metrik paneli: http://%s", addr)
-			if err := http.ListenAndServe(addr, met.Handler()); err != nil {
+			if err := http.ListenAndServe(addr, met.Handler(os.Getenv("VK_METRICS_TOKEN"))); err != nil {
 				log.Printf("metrik sunucu hatası: %v", err)
 			}
 		}()
@@ -179,7 +183,11 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 		if maskedCount > 0 {
 			tag = "MASKELENDİ"
 		}
-		log.Printf("[%s %s] %s «%s»", proto, tag, peer, formatRow(cols, vals))
+		if logValues { // G-12: ham değer loglama yalnız opt-in
+			log.Printf("[%s %s] %s «%s»", proto, tag, peer, formatRow(cols, vals))
+		} else {
+			log.Printf("[%s %s] %s «%d kolon, %d maskelendi»", proto, tag, peer, len(cols), maskedCount)
+		}
 	}
 
 	// db->client yönü için protokole uygun adaptörü seç (aynı PII motoru).

@@ -1,48 +1,52 @@
-# VeriKalkanı — geliştirme/test veritabanları
+# VeriKalkanı — geliştirme/test veritabanları + proxy
 # Kullanım: docker compose up -d
+#
+# Güvenlik notları:
+#  - Portlar yalnızca 127.0.0.1'e yayınlanır (LAN'a açılmaz — G-04).
+#  - Parolalar .env'den okunur; verilmezse test varsayılanı (G-13). Üretimde
+#    .env ile GÜÇLÜ parolalar verin (.env.example'a bakın). Bu dosyadaki
+#    varsayılanlar yalnızca yerel testler içindir.
 services:
   postgres:
     image: postgres:16
     container_name: verikalkani-postgres
     environment:
-      POSTGRES_USER: demo
-      POSTGRES_PASSWORD: demo
-      POSTGRES_DB: demo
+      POSTGRES_USER: "${POSTGRES_USER:-demo}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-demo}"
+      POSTGRES_DB: "${POSTGRES_DB:-demo}"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - ./deployments/seed/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    # MVP şifresiz bağlantıda çalışır; SSL'i kapalı bırakıyoruz.
     command: ["postgres", "-c", "ssl=off"]
 
   mysql:
     image: mysql:8.0
     container_name: verikalkani-mysql
-    # MVP şifresiz (non-TLS) çalışır; native_password ile temiz auth (caching_sha2
-    # RSA/TLS gerektirebiliyor). Proxy'nin maskeleme odağı sonuç setleridir.
     command: ["--default-authentication-plugin=mysql_native_password"]
     environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: demo
-      MYSQL_USER: demo
-      MYSQL_PASSWORD: demo
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-root}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-demo}"
+      MYSQL_USER: "${MYSQL_USER:-demo}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-demo}"
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - ./deployments/seed/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
-  # Proxy'nin container'da çalıştığı örnek (sidecar/gateway dağıtımı):
-  # postgres servisine compose ağı üzerinden bağlanır, host'a 6432 yayınlar.
-  # Başlatmak için: docker compose up -d proxy   (imajı Dockerfile'dan derler)
+  # Proxy'nin container'da çalıştığı örnek (sidecar/gateway dağıtımı).
+  # Portlar 127.0.0.1'e yayınlanır; metrik paneli VK_METRICS_TOKEN ile korunur.
+  # Başlatmak için: docker compose up -d proxy
   proxy:
     build: .
     container_name: verikalkani-proxy
     environment:
-      VK_LISTEN: "0.0.0.0:6432"
+      VK_LISTEN: "0.0.0.0:6432"          # container içi; host'a yalnız 127.0.0.1 yayınlanır
       VK_UPSTREAM: "postgres:5432"
       VK_METRICS: "0.0.0.0:19091"
+      VK_METRICS_TOKEN: "${VK_METRICS_TOKEN:-}"  # panel erişimi için token (boşsa açık)
     ports:
-      - "6432:6432"
-      - "19091:19091"
+      - "127.0.0.1:6432:6432"
+      - "127.0.0.1:19091:19091"
     depends_on:
       - postgres

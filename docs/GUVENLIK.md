@@ -171,9 +171,9 @@ Adaptörler güvenilmez binary işliyor; sınır kontrolleri var ama fuzz yok.
 
 > Komut verildiğinde bu sırayla ilerlenebilir. Her madde bağımsız uygulanabilir.
 
-**Aşama 1 — Yüzey daralt (hızlı, yüksek etki)**
-- [ ] G-04 · G-11 · G-13: Varsayılanları loopback'e sabitle; panele erişim kontrolü; compose'da secret'ları dışarı al.
-- [ ] G-12: Değer loglamayı kapat/maskele (PII loga sızmasın).
+**Aşama 1 — Yüzey daralt (hızlı, yüksek etki)** ✅
+- [x] **G-04** · **G-11** · **G-13:** compose portları `127.0.0.1`'e; panel token auth (`VK_METRICS_TOKEN`, sabit-zamanlı); parolalar `.env`'den (`.env.example`). Token auth uçtan uca doğrulandı (401/200).
+- [x] **G-12:** Satır loglarında ham değer yok (varsayılan); yalnız `VK_LOG_VALUES=1` ile açılır.
 
 **Aşama 2 — DoS/dayanıklılık**
 - [ ] G-05: `VK_MAX_CONNS` eşzamanlı bağlantı sınırı.
