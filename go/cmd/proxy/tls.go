@@ -1,46 +1,39 @@
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/binary"
 	"io"
-	"math/big"
 	"net"
-	"time"
+
+	"verikalkani/internal/certs"
 )
 
 // PostgreSQL SSLRequest sihirli kodu (protocol.h).
 const pgSSLRequestCode = 80877103
 
-// selfSignedTLS, bellek içi kendinden imzalı bir sertifikayla TLS yapılandırması
-// üretir. Demo/geliştirme içindir; istemci sslmode=require ile (sertifika
-// doğrulamadan) bağlanır.
+// selfSignedTLS bellek içi kendinden imzalı bir sertifikayla TLS yapılandırması
+// üretir (VK_TLS_CERT/VK_TLS_KEY verilmediğinde). İstemci sslmode=require ile
+// (doğrulamadan) bağlanır.
 func selfSignedTLS() (*tls.Config, error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	certPEM, keyPEM, err := certs.GenerateSelfSigned()
 	if err != nil {
 		return nil, err
 	}
-	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "verikalkani-proxy"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"localhost"},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return nil, err
 	}
-	cert := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}
-	return &tls.Config{Certificates: []tls.Certificate{cert}}, nil
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
+}
+
+// loadTLS, dosyadan PEM sertifika + anahtar yükler (üretim sertifika yönetimi).
+func loadTLS(certPath, keyPath string) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
 }
 
 // maybeUpgradeTLS, PostgreSQL SSLRequest'i ele alır. İstemci SSLRequest gönderdiyse
@@ -68,7 +61,7 @@ func maybeUpgradeTLS(client net.Conn, cfg *tls.Config) (net.Conn, error) {
 }
 
 // prefixConn, önceden okunmuş baytları ilk Read'lerde geri veren bir net.Conn
-// sarmalayıcısıdır (SSLRequest olmayan bağlantıda tüketilen baytları kurtarır).
+// sarmalayıcısıdır.
 type prefixConn struct {
 	net.Conn
 	prefix []byte

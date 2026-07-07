@@ -22,6 +22,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"verikalkani/internal/engine"
 	"verikalkani/internal/metrics"
@@ -65,16 +66,26 @@ func main() {
 		log.Printf("    konfig: %s · rol: %s", cfgPath, role)
 	}
 
-	// TLS-terminating mod (stretch): şifreli (sslmode=require) istemci
-	// bağlantılarını da çözüp maskele. Sadece PostgreSQL için.
+	// TLS-terminating mod: şifreli (sslmode=require) istemci bağlantılarını da
+	// çözüp maskele. VK_TLS_CERT + VK_TLS_KEY verilirse üretim sertifikası
+	// dosyadan yüklenir; yoksa kendinden imzalı (geliştirme) üretilir.
 	var tlsCfg *tls.Config
 	if os.Getenv("VK_TLS") != "" {
+		certPath, keyPath := os.Getenv("VK_TLS_CERT"), os.Getenv("VK_TLS_KEY")
 		var terr error
-		tlsCfg, terr = selfSignedTLS()
-		if terr != nil {
-			log.Fatalf("TLS sertifika üretimi: %v", terr)
+		if certPath != "" && keyPath != "" {
+			tlsCfg, terr = loadTLS(certPath, keyPath)
+			if terr != nil {
+				log.Fatalf("TLS sertifika yükleme (%s): %v", certPath, terr)
+			}
+			log.Printf("    TLS-terminating mod AKTİF (sertifika: %s)", certPath)
+		} else {
+			tlsCfg, terr = selfSignedTLS()
+			if terr != nil {
+				log.Fatalf("TLS sertifika üretimi: %v", terr)
+			}
+			log.Printf("    TLS-terminating mod AKTİF (kendinden imzalı — üretim için VK_TLS_CERT/VK_TLS_KEY verin)")
 		}
-		log.Printf("    TLS-terminating mod AKTİF (kendinden imzalı sertifika)")
 	}
 
 	// Metrik sayaçları + canlı web izleme paneli (opsiyonel, VK_METRICS).
@@ -111,6 +122,14 @@ func main() {
 func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.Engine, tlsCfg *tls.Config, met *metrics.Metrics) {
 	defer func() { _ = client.Close() }()
 	peer := client.RemoteAddr().String()
+
+	// Hardening: bir bağlantıdaki panic tüm proxy'yi çökertmesin.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("⚠ bağlantı panic kurtarıldı (%s): %v", peer, r)
+		}
+	}()
+
 	setNoDelay(client)
 
 	// PostgreSQL + TLS: SSLRequest'i karşıla, gerekirse bağlantıyı TLS'e yükselt.
@@ -124,7 +143,8 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, eng *engine.E
 		client = up
 	}
 
-	server, err := net.Dial("tcp", upstreamAddr)
+	// Hardening: ölü upstream'de sonsuza kadar beklememek için timeout.
+	server, err := net.DialTimeout("tcp", upstreamAddr, 10*time.Second)
 	if err != nil {
 		log.Printf("✗ upstream bağlantı hatası (%s): %v", peer, err)
 		return

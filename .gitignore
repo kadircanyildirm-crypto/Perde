@@ -18,6 +18,7 @@ Thumbs.db
 # Ortam / gizli
 .env
 *.local
+*.pem
 
 # Benchmark çıktıları (geçici)
 /benchmarks/results/*.raw

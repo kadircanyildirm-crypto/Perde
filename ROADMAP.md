@@ -79,7 +79,9 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **3. adaptör PoC: MongoDB** (`internal/mongo`) — NoSQL/BSON, özyinelemeli, aynı motor (birim testli). Artık **3 protokol, 1 motor** (2 tam + 1 PoC — orijinal plan tamamlandı).
 - [x] Sunum slaytları (`docs/sunum.html`).
 - [x] **Binary/extended protokol (PostgreSQL):** text + binary formatlar uçtan uca doğrulandı (`faz_binary` — metin-tipi PII her iki formatta maskeleniyor).
-- [ ] MySQL prepared/binary satır formatı · tam TLS sertifika yönetimi (üretim) · hardening.
+- [x] **Tam TLS sertifika yönetimi:** dosyadan PEM (`VK_TLS_CERT`/`VK_TLS_KEY`) + üretim aracı (`cmd/gencert`), uçtan uca doğrulandı.
+- [x] **Hardening:** bağlantı başına panic kurtarma + upstream dial timeout.
+- [ ] MySQL prepared/binary satır formatı (kalan tek büyük teknik boşluk).
 
 ---
 

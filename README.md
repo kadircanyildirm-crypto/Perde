@@ -53,6 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 | `VK_CONFIG` | — | JSON/YAML kural dosyası ([JSON](./shared/config.example.json) · [YAML](./shared/config.example.yaml)) |
 | `VK_ROLE` | — | Rol-tabanlı maskeleme (ör. `analyst`, `admin`) — config'deki role bağlı |
 | `VK_TLS` | — | `1` ise TLS-terminating mod (PostgreSQL) |
+| `VK_TLS_CERT` / `VK_TLS_KEY` | — | Üretim için PEM sertifika+anahtar (yoksa kendinden imzalı) |
 | `VK_METRICS` | — | Adres verilirse canlı web paneli açar (ör. `127.0.0.1:19091`) |
 | `VK_QUIET` | — | `1` ise satır-başı loglamayı kapatır |
 
@@ -65,8 +66,10 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 # MySQL
 VK_PROTO=mysql VK_LISTEN=127.0.0.1:6433 VK_UPSTREAM=127.0.0.1:3306 ./go/bin/proxy.exe
 
-# TLS (şifreli istemci -> sslmode=require)
-VK_TLS=1 ./go/bin/proxy.exe
+# TLS (şifreli istemci -> sslmode=require). Üretim sertifikası için:
+go run ./cmd/gencert .              # cert.pem + key.pem üretir
+VK_TLS=1 VK_TLS_CERT=cert.pem VK_TLS_KEY=key.pem ./go/bin/proxy.exe
+VK_TLS=1 ./go/bin/proxy.exe        # ya da kendinden imzalı (geliştirme)
 
 # Rust proxy (PostgreSQL veri düzlemi)
 ./rust/target/release/verikalkani.exe

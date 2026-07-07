@@ -198,8 +198,9 @@ CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
 
 ## 8. Tartışma ve Sınırlamalar
 
-- **TLS:** Şifreli bağlantılar şu an okunamaz; TLS-terminating mod (sertifika
-  yönetimiyle) gelecek çalışmadır.
+- **TLS:** TLS-terminating mod uygulanmıştır (`VK_TLS`); üretim için dosyadan PEM
+  sertifika/anahtar yüklenir (`VK_TLS_CERT`/`VK_TLS_KEY`, üretim aracı `cmd/gencert`).
+  Sertifika döndürme (rotation) ve proxy→DB yönünün de şifrelenmesi gelecek çalışmadır.
 - **Binary/extended protocol:** PostgreSQL genişletilmiş protokol (prepared
   statement) ve BINARY sonuç formatı, **metin-tipi PII kolonları için ÇALIŞIR** —
   bu tiplerin (varchar/text/char) binary kodlaması string byte'larının kendisidir
@@ -227,10 +228,15 @@ PostgreSQL ve MySQL üzerinde uçtan uca doğrulanmıştır. Go/Rust karşılaş
 bu tür byte-yoğun bir veri düzlemi için Rust'ın ölçülebilir bir gecikme avantajı
 sunduğunu göstermiştir.
 
-**Gelecek çalışmalar:** TLS-terminating mod; binary/extended protocol desteği;
-üçüncü bir adaptör (SQL Server veya MongoDB) PoC'si; eşzamanlı throughput + p99
-ölçümü; bellek/CPU profili; harici konfig'in YAML'a ve rol-tabanlı maskeleme
-politikalarına genişletilmesi.
+Bu rapor kapsamında ek olarak şunlar da gerçeklenmiştir: TLS-terminating mod +
+üretim sertifika yönetimi, PostgreSQL binary/extended protokol doğrulaması,
+üçüncü adaptör PoC'si (MongoDB, BSON), eşzamanlı throughput + p99 ve bellek/CPU
+profili, YAML konfig + rol-tabanlı maskeleme, canlı web izleme paneli.
+
+**Gelecek çalışmalar:** MySQL prepared-statement (COM_STMT_EXECUTE) binary satır
+formatı desteği; SQL Server (TDS) adaptörü; sertifika döndürme ve proxy→DB
+şifrelemesi; yüksek erişilebilirlik/dağıtık dağıtım; ML tabanlı bağlamsal PII
+tespiti; bare-metal Linux üzerinde performans ölçümü.
 
 ---
 
