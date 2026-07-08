@@ -100,6 +100,27 @@ func colDef(name string) []byte {
 	return b
 }
 
+// fullColDef gerçek bir MySQL kolon-tanımı paketi kurar: 6 lenenc string
+// (catalog..org_name) + 0x0c sabit blok (charset, column_length, TYPE, flags,
+// decimals, filler). Binary sonuç setlerinde kolon tipini çıkarmak için gerekir.
+func fullColDef(name string, mysqlType byte) []byte {
+	var b []byte
+	b = append(b, lenencStr("def")...)    // catalog
+	b = append(b, lenencStr("test")...)   // schema
+	b = append(b, lenencStr("t")...)      // table
+	b = append(b, lenencStr("t")...)      // org_table
+	b = append(b, lenencStr(name)...)     // name
+	b = append(b, lenencStr(name)...)     // org_name
+	b = append(b, 0x0c)                   // sabit blok uzunluğu
+	b = append(b, 0x21, 0x00)             // charset (utf8_general_ci)
+	b = append(b, 0xff, 0x00, 0x00, 0x00) // column_length
+	b = append(b, mysqlType)              // TYPE
+	b = append(b, 0x00, 0x00)             // flags
+	b = append(b, 0x00)                   // decimals
+	b = append(b, 0x00, 0x00)             // filler
+	return b
+}
+
 // TestFeedResultSetPartial tam bir MySQL sonuç setini (kolon sayısı → tanımlar →
 // satır → EOF) 1'er byte besleyip durum makinesi + maskeleme + uzunluk korunumunu
 // doğrular.
@@ -146,25 +167,31 @@ func TestFeedResultSetPartial(t *testing.T) {
 	}
 }
 
-// TestBinaryResultSetPassthrough prepared-statement (binary) sonuç setinin
-// text sanılıp maskelenmediğini/bozulmadığını, AYNEN geçtiğini doğrular.
-func TestBinaryResultSetPassthrough(t *testing.T) {
+// TestBinaryResultSetMasked prepared-statement (binary) sonuç setinde string
+// tipli bir PII kolonunun YERİNDE, aynı byte uzunluğunda maskelendiğini doğrular.
+func TestBinaryResultSetMasked(t *testing.T) {
 	var bn atomic.Bool
 	bn.Store(true) // binary sonuç seti bekleniyor
 
 	var out bytes.Buffer
 	p := &Processor{
-		Out:        &out,
-		Mask:       func(col, val string) (string, bool) { return strings.Repeat("*", len(val)), true },
+		Out: &out,
+		Mask: func(col, val string) (string, bool) {
+			if col == "tc_kimlik" {
+				return strings.Repeat("*", len(val)), true
+			}
+			return val, false
+		},
 		BinaryNext: &bn,
 		ph:         phaseIdle,
 	}
 
 	var stream []byte
-	stream = append(stream, myPkt(1, []byte{0x01})...)         // 1 kolon
-	stream = append(stream, myPkt(2, colDef("tc_kimlik"))...)  // maskelenebilir kolon
-	// Binary satır: 0x00 header + null-bitmap + binary veri.
-	binRow := []byte{0x00, 0x00, '1', '0', '0', '0', '0', '0', '0', '0', '1', '4', '6'}
+	stream = append(stream, myPkt(1, []byte{0x01})...)               // 1 kolon
+	stream = append(stream, myPkt(2, fullColDef("tc_kimlik", 253))...) // VAR_STRING
+	// Binary satır: 0x00 header + 1 byte null-bitmap + lenenc string değeri.
+	binRow := []byte{0x00, 0x00, 0x0b}
+	binRow = append(binRow, "10000000146"...)
 	stream = append(stream, myPkt(3, binRow)...)
 	stream = append(stream, myPkt(4, []byte{0xfe, 0, 0, 2, 0, 0, 0})...) // EOF
 
@@ -173,8 +200,52 @@ func TestBinaryResultSetPassthrough(t *testing.T) {
 	}
 	_ = p.Flush()
 
+	got := out.Bytes()
+	if bytes.Contains(got, []byte("10000000146")) {
+		t.Error("açık TC sızdı (binary satır maskelenmedi)")
+	}
+	if !bytes.Contains(got, []byte("***********")) { // 11 yıldız
+		t.Error("maskeli TC yok")
+	}
+	if len(got) != len(stream) {
+		t.Errorf("uzunluk değişti: %d != %d (aynı-uzunlukta maske bozulmuş)", len(got), len(stream))
+	}
+}
+
+// TestBinaryMalformedRowFailOpen: parse edilemeyen bir binary satır (bozuk lenenc
+// uzunluğu) maskelenemez; fail-open ilkesi gereği bağlantıyı bozmadan AYNEN geçer.
+func TestBinaryMalformedRowFailOpen(t *testing.T) {
+	var bn atomic.Bool
+	bn.Store(true)
+
+	var out bytes.Buffer
+	failOpens := 0
+	p := &Processor{
+		Out:        &out,
+		Mask:       func(col, val string) (string, bool) { return strings.Repeat("*", len(val)), true },
+		BinaryNext: &bn,
+		OnFailOpen: func() { failOpens++ },
+		ph:         phaseIdle,
+	}
+
+	var stream []byte
+	stream = append(stream, myPkt(1, []byte{0x01})...)
+	stream = append(stream, myPkt(2, colDef("tc_kimlik"))...) // eksik (tipsiz) tanım -> fallback
+	// Değer baytı '1' (0x31=49) lenenc uzunluk sanılır ama gövde 49 bayt değil -> parse hatası.
+	binRow := []byte{0x00, 0x00, '1', '0', '0', '0', '0', '0', '0', '0', '1', '4', '6'}
+	stream = append(stream, myPkt(3, binRow)...)
+	stream = append(stream, myPkt(4, []byte{0xfe, 0, 0, 2, 0, 0, 0})...)
+
+	if err := p.Feed(stream); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Flush()
+
 	if !bytes.Equal(out.Bytes(), stream) {
-		t.Error("binary sonuç seti değişti; maskelenmeden aynen geçmeliydi")
+		t.Error("parse edilemeyen binary satır bozuldu; aynen geçmeliydi (fail-open)")
+	}
+	if failOpens == 0 {
+		t.Error("fail-open sinyali verilmedi")
 	}
 }
 

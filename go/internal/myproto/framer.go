@@ -61,6 +61,7 @@ type Processor struct {
 	ph              phase
 	colsRemaining   int
 	cols            []string
+	colTypes        []byte // kolon tiplerini binary çözümü için saklar
 	binaryRS        bool // içinde bulunulan sonuç seti binary mi
 	strictViolation bool // strict modda kapatma sinyali
 }
@@ -134,22 +135,22 @@ func (p *Processor) process(pkt []byte) {
 			if cnt, _, ok := readLenenc(body); ok && cnt > 0 && cnt < 4096 {
 				p.colsRemaining = int(cnt)
 				p.cols = p.cols[:0]
+				p.colTypes = p.colTypes[:0]
 				p.binaryRS = p.BinaryNext != nil && p.BinaryNext.Load()
-				if p.binaryRS { // binary satırlar maskelenmeden geçer -> fail-open
-					if p.OnFailOpen != nil {
-						p.OnFailOpen()
-					}
-					if p.Strict {
-						p.strictViolation = true
-					}
-				}
 				p.ph = phaseColumnDefs
 			}
 		}
 
 	case phaseColumnDefs:
-		name, _ := parseColumnName(body)
-		p.cols = append(p.cols, name)
+		name, mtype, ok := parseColumnDef(body)
+		if ok {
+			p.cols = append(p.cols, name)
+			p.colTypes = append(p.colTypes, mtype)
+		} else {
+			name, _ = parseColumnName(body)
+			p.cols = append(p.cols, name)
+			p.colTypes = append(p.colTypes, 253) // fallback to MYSQL_TYPE_VAR_STRING
+		}
 		p.colsRemaining--
 		if p.colsRemaining <= 0 {
 			p.ph = phaseRows
@@ -163,7 +164,16 @@ func (p *Processor) process(pkt []byte) {
 			p.ph = phaseIdle
 			p.binaryRS = false
 		} else if !p.binaryRS {
-			p.maskRow(body) // sadece text satırları maskele; binary'yi aynen geçir
+			p.maskRow(body) // sadece text satırları maskele
+		} else {
+			if !p.maskBinaryRow(body) {
+				if p.OnFailOpen != nil {
+					p.OnFailOpen()
+				}
+				if p.Strict {
+					p.strictViolation = true
+				}
+			}
 		}
 	}
 }
@@ -326,4 +336,148 @@ func scanCommands(buf []byte, binaryNext *atomic.Bool) []byte {
 		}
 		buf = buf[total:]
 	}
+}
+
+func parseColumnDef(body []byte) (string, byte, bool) {
+	off := 0
+	var strings [6]string
+	for i := 0; i < 6; i++ {
+		if off >= len(body) {
+			return "", 0, false
+		}
+		n, hdr, ok := readLenenc(body[off:])
+		if !ok || n > uint64(len(body)) { // G-16: taşma koruması (int taşması & panik önleme)
+			return "", 0, false
+		}
+		end := off + hdr + int(n)
+		if end > len(body) || end < off {
+			return "", 0, false
+		}
+		strings[i] = string(body[off+hdr : end])
+		off = end
+	}
+	name := strings[4]
+
+	if off+1 > len(body) {
+		return name, 0, false
+	}
+	fixedLen := body[off]
+	off += 1
+
+	if fixedLen == 0x0c {
+		if off+7 > len(body) {
+			return name, 0, false
+		}
+		mysqlType := body[off+6]
+		return name, mysqlType, true
+	}
+
+	return name, 0, false
+}
+
+func (p *Processor) maskBinaryRow(body []byte) bool {
+	if len(body) < 1 {
+		return false
+	}
+	if body[0] != 0x00 { // binary row header must be 0x00
+		return false
+	}
+	numCols := len(p.cols)
+	if len(p.colTypes) < numCols {
+		return false
+	}
+	bitmapLen := (numCols + 7 + 2) / 8
+	if len(body) < 1+bitmapLen {
+		return false
+	}
+	nullBitmap := body[1 : 1+bitmapLen]
+	off := 1 + bitmapLen
+
+	vals := make([]string, numCols)
+	maskedCount := 0
+
+	for i := 0; i < numCols; i++ {
+		bytePos := (i + 2) / 8
+		bitPos := (i + 2) % 8
+		if nullBitmap[bytePos]&(1<<bitPos) != 0 {
+			vals[i] = "NULL"
+			continue
+		}
+
+		t := p.colTypes[i]
+		switch t {
+		case 1: // tiny, 1 byte
+			if off+1 > len(body) {
+				return false
+			}
+			vals[i] = string(body[off : off+1])
+			off += 1
+		case 2, 13: // short, year, 2 bytes
+			if off+2 > len(body) {
+				return false
+			}
+			off += 2
+		case 3, 4, 9: // long, float, int24, 4 bytes
+			if off+4 > len(body) {
+				return false
+			}
+			off += 4
+		case 5, 8: // double, longlong, 8 bytes
+			if off+8 > len(body) {
+				return false
+			}
+			off += 8
+		case 7, 10, 12, 14: // timestamp, date, datetime, newdate (lenenc datetime)
+			if off+1 > len(body) {
+				return false
+			}
+			l := int(body[off])
+			off += 1
+			if off+l > len(body) {
+				return false
+			}
+			off += l
+		case 11: // time (lenenc time)
+			if off+1 > len(body) {
+				return false
+			}
+			l := int(body[off])
+			off += 1
+			if off+l > len(body) {
+				return false
+			}
+			off += l
+		case 0, 15, 16, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255: // string-like (lenenc)
+			if off >= len(body) {
+				return false
+			}
+			n, hdr, ok := readLenenc(body[off:])
+			if !ok || n > uint64(len(body)) { // G-16: taşma koruması
+				return false
+			}
+			vstart := off + hdr
+			vend := vstart + int(n)
+			if vend > len(body) || vend < vstart {
+				return false
+			}
+			cell := body[vstart:vend]
+			col := p.cols[i]
+			if p.Mask != nil {
+				if masked, ok := p.Mask(col, string(cell)); ok && len(masked) == len(cell) {
+					copy(cell, masked)
+					maskedCount++
+				}
+			}
+			vals[i] = string(cell)
+			off = vend
+		default:
+			// unknown type, fail-open
+			return false
+		}
+	}
+
+	if p.OnRow != nil {
+		p.OnRow(p.cols, vals, maskedCount)
+	}
+	return true
 }
