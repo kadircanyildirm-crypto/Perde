@@ -135,6 +135,17 @@ func (c *Config) valueScanEnabled() bool {
 	return c.ValueScan == nil || *c.ValueScan
 }
 
+// RoleMasksNothing H7: verilen rol (boşsa DefaultRole) tanımlı ama maske listesi
+// boş mu — yani o rol HİÇBİR şeyi maskelemiyor mu? Böyle bir varsayılan rol
+// eşleşmeyen kullanıcılar için fail-open (maskeleme yok) demektir; çağıran uyarır.
+func (c *Config) RoleMasksNothing(role string) bool {
+	if role == "" {
+		role = c.DefaultRole
+	}
+	p, ok := c.Roles[role]
+	return ok && len(p.Mask) == 0
+}
+
 // buildRules yerleşik kuralların ÜZERİNE config kurallarını ekler (L2: merge,
 // replace değil). Böylece kısmi bir config (ör. yalnız "ssn") yerleşik
 // tc_kimlik/email/phone/... kapsamını kaybetmez.

@@ -148,6 +148,16 @@ func main() {
 		}
 		pol = p
 		log.Printf("    konfig: %s · kullanıcı-rol eşlemesi: %d kayıt", cfgPath, len(c.UserRoles))
+
+		// H7: kullanıcı→rol türetme yalnız PostgreSQL'de yapılır (StartupMessage).
+		// MySQL/Mongo bağlantıları her zaman varsayılan/fallback rolü alır — bunu
+		// sessiz bırakmak sızıntı tuzağıdır, açıkça uyar.
+		if len(c.Roles) > 0 && proto != "postgres" {
+			log.Printf("⚠ UYARI: rol-tabanlı politika tanımlı ama kullanıcı→rol türetme yalnız PostgreSQL'de; %s bağlantıları '%s' (varsayılan) rolünü alır", proto, c.DefaultRole)
+		}
+		if len(c.Roles) > 0 && c.RoleMasksNothing(c.DefaultRole) {
+			log.Printf("⚠ UYARI: varsayılan rol '%s' hiçbir türü maskelemiyor → eşleşmeyen kullanıcılar için maskeleme YOK (fail-open). Kısıtlayıcı bir default_role seçin.", c.DefaultRole)
+		}
 	}
 	currentPolicy.Store(pol) // hot-reload için atomik işaretçiye al
 
@@ -177,6 +187,10 @@ func main() {
 	var met *metrics.Metrics
 	if addr := os.Getenv("VK_METRICS"); addr != "" {
 		met = metrics.New()
+		if os.Getenv("VK_METRICS_TOKEN") == "" {
+			// M9: token yoksa /metrics, /api/stats, / kimlik-doğrulamasız açık.
+			log.Printf("⚠ UYARI: VK_METRICS_TOKEN boş → metrik uçları kimlik-doğrulamasız açık; üretimde bir token verin")
+		}
 		go func() {
 			log.Printf("    metrik paneli: http://%s", addr)
 			if err := http.ListenAndServe(addr, met.Handler(os.Getenv("VK_METRICS_TOKEN"), reloadEngine)); err != nil {
