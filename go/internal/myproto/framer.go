@@ -19,6 +19,7 @@ package myproto
 import (
 	"errors"
 	"io"
+	"strconv"
 	"sync/atomic"
 )
 
@@ -403,6 +404,34 @@ func parseColumnDef(body []byte) (string, byte, bool) {
 	return name, 0, false
 }
 
+// maskNumericCell H2/M4: binary sonuç setinde sayısal (int) bir PII kolonunu
+// maskeler. Değer little-endian tamsayı olarak okunur, ondalık string'e çevrilir;
+// kolon bir PII kolonuysa (KOLON-ADI kuralı) hücre 0'lanır — aynı byte genişliği
+// korunur, değer 0 olur (geçerli sayı, sızıntı yok). Döndürür: (görüntülenecek
+// ondalık/maskeli değer, maskelendi mi).
+//
+// ÖNEMLİ: sayısal kolonlarda YALNIZ kolon-adı kuralı uygulanır, DEĞER-TARAMASI
+// DEĞİL. Her tamsayı "sade sayı" olduğundan değer-taraması ID/tutar/tarih gibi
+// meşru sayıları (~%10'u Luhn'dan geçer, 5'le başlayan 10-hane telefon sanılır)
+// yanlışlıkla sıfırlardı. Mask(col, "") boş değerle çağrılır: değer-taraması ""
+// için None döner, böylece yalnız kolon kuralı (ve rol politikası) etkili olur.
+func (p *Processor) maskNumericCell(cell []byte, col string) (string, bool) {
+	var v uint64
+	for i := len(cell) - 1; i >= 0; i-- {
+		v = v<<8 | uint64(cell[i]) // little-endian
+	}
+	dec := strconv.FormatUint(v, 10)
+	if p.Mask != nil {
+		if _, ok := p.Mask(col, ""); ok { // yalnız kolon-adı kuralı
+			for i := range cell {
+				cell[i] = 0
+			}
+			return "0", true
+		}
+	}
+	return dec, false
+}
+
 func (p *Processor) maskBinaryRow(body []byte) bool {
 	if len(body) < 1 {
 		return false
@@ -434,23 +463,52 @@ func (p *Processor) maskBinaryRow(body []byte) bool {
 
 		t := p.colTypes[i]
 		switch t {
-		case 1: // tiny, 1 byte
+		case 1: // TINY, 1 byte (int)
 			if off+1 > len(body) {
 				return false
 			}
-			vals[i] = string(body[off : off+1])
+			dec, masked := p.maskNumericCell(body[off:off+1], p.cols[i])
+			vals[i] = dec
+			if masked {
+				maskedCount++
+			}
 			off += 1
-		case 2, 13: // short, year, 2 bytes
+		case 2, 13: // SHORT, YEAR, 2 bytes (int)
 			if off+2 > len(body) {
 				return false
 			}
+			dec, masked := p.maskNumericCell(body[off:off+2], p.cols[i])
+			vals[i] = dec
+			if masked {
+				maskedCount++
+			}
 			off += 2
-		case 3, 4, 9: // long, float, int24, 4 bytes
+		case 3, 9: // LONG, INT24, 4 bytes (int)
+			if off+4 > len(body) {
+				return false
+			}
+			dec, masked := p.maskNumericCell(body[off:off+4], p.cols[i])
+			vals[i] = dec
+			if masked {
+				maskedCount++
+			}
+			off += 4
+		case 8: // LONGLONG, 8 bytes (int)
+			if off+8 > len(body) {
+				return false
+			}
+			dec, masked := p.maskNumericCell(body[off:off+8], p.cols[i])
+			vals[i] = dec
+			if masked {
+				maskedCount++
+			}
+			off += 8
+		case 4: // FLOAT, 4 bytes (kayan nokta -> maskeleme yok, atla)
 			if off+4 > len(body) {
 				return false
 			}
 			off += 4
-		case 5, 8: // double, longlong, 8 bytes
+		case 5: // DOUBLE, 8 bytes (kayan nokta -> maskeleme yok, atla)
 			if off+8 > len(body) {
 				return false
 			}
