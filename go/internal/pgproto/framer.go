@@ -28,8 +28,13 @@ var errDupUser = errors.New("pgproto: yinelenen 'user' parametresi (rol karış�
 
 // Backend mesaj tipleri (ilgilendiklerimiz).
 const (
-	msgRowDescription = 'T' // kolon metadata'sı
-	msgDataRow        = 'D' // satır değerleri
+	msgRowDescription   = 'T' // kolon metadata'sı (+ format kodu)
+	msgDataRow          = 'D' // satır değerleri
+	msgCopyOutResponse  = 'H' // COPY ... TO STDOUT başlangıcı
+	msgCopyBothResponse = 'W' // çift yönlü COPY (replication)
+	msgCopyData         = 'd' // COPY veri paketi (satırlar)
+	msgCopyDone         = 'c' // COPY akışı sonu
+	msgCommandComplete  = 'C' // komut tamamlandı (akış sıfırlama)
 )
 
 // MaskFunc verilen kolon+değer için maskeli değeri döndürür. İkinci dönüş false
@@ -46,6 +51,8 @@ type Processor struct {
 	buf      []byte   // henüz tamamlanmamış mesaj tamponu
 	lastCols []string // en son RowDescription'ın kolon adları
 	colTypes []uint32 // en son RowDescription'ın kolon tip OID'leri (tip-farkında maske)
+	binaryRS bool     // C4: mevcut sonuç seti binary format kodu içeriyor mu (maskelenemez)
+	inCopyOut bool    // C3: COPY ... TO STDOUT akışı içinde miyiz (CopyData maskelenemez)
 
 	Out   io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
 	Mask  MaskFunc  // nil ise maskeleme yok (şeffaf)
@@ -96,7 +103,16 @@ func (p *Processor) Feed(chunk []byte) error {
 		}
 
 		msg := p.buf[:total]
-		p.process(msg)              // DataRow ise yerinde maskele
+		// C3/C4: process false dönerse mesaj maskelenemedi (binary DataRow veya
+		// COPY verisi) -> fail-open sinyali; strict'te iletmeden kapat.
+		if !p.process(msg) {
+			if p.OnFailOpen != nil {
+				p.OnFailOpen()
+			}
+			if p.Strict {
+				return errFailClosed
+			}
+		}
 		if err := p.write(msg); err != nil {
 			return err
 		}
@@ -123,18 +139,34 @@ func (p *Processor) write(b []byte) error {
 	return err
 }
 
-func (p *Processor) process(msg []byte) {
+// process bir Backend mesajını işler. Maskelenebilen/ilgisiz mesajlarda true;
+// maskelenemeyen (binary DataRow C4, COPY verisi C3) mesajlarda false döner ki
+// çağıran fail-open sinyali verip strict'te kapatabilsin.
+func (p *Processor) process(msg []byte) bool {
 	switch msg[0] {
 	case msgRowDescription:
 		p.parseRowDescription(msg[5:])
 	case msgDataRow:
+		if p.binaryRS {
+			return false // C4: binary-format değerler metin gibi maskelenemez
+		}
 		p.maskDataRow(msg[5:])
+	case msgCopyOutResponse, msgCopyBothResponse:
+		p.inCopyOut = true // C3: COPY akışı başladı
+	case msgCopyData:
+		if p.inCopyOut {
+			return false // C3: COPY satırı maskelenemez (toplu dışa aktarım sızıntısı)
+		}
+	case msgCopyDone, msgCommandComplete:
+		p.inCopyOut = false // akış bitti
 	}
+	return true
 }
 
 // parseRowDescription kolon adlarını çıkarır.
 // Gövde: kolonSayısı(2) + her kolon için: ad(null-terminated) + sabit 18 byte alan.
 func (p *Processor) parseRowDescription(body []byte) {
+	p.binaryRS = false // C4: her yeni sonuç seti için sıfırla (text varsayımı)
 	if len(body) < 2 {
 		return
 	}
@@ -148,11 +180,17 @@ func (p *Processor) parseRowDescription(body []byte) {
 			return
 		}
 		cols = append(cols, string(body[off:off+z]))
-		fieldStart := off + z + 1 // sabit 18 byte alanın başı
-		// typeOID: tabloOID(4)+kolonNo(2) sonrası (offset +6), 4 byte.
+		fieldStart := off + z + 1 // sabit 18 byte alan: tabloOID(4)+kolonNo(2)+
+		//   typeOID(4)+tipBoyut(2)+tipDeğiştirici(4)+FORMATKODU(2)
 		var typeOID uint32
 		if fieldStart+10 <= len(body) {
 			typeOID = binary.BigEndian.Uint32(body[fieldStart+6 : fieldStart+10])
+		}
+		// C4: format kodu (son 2 byte) 1 ise değer binary -> metin gibi maskelenemez.
+		if fieldStart+18 <= len(body) {
+			if binary.BigEndian.Uint16(body[fieldStart+16:fieldStart+18]) == 1 {
+				p.binaryRS = true
+			}
 		}
 		types = append(types, typeOID)
 		off = fieldStart + 18
