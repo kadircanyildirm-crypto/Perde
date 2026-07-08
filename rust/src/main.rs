@@ -102,7 +102,7 @@ async fn pipe_mask(
             break;
         }
         total += n as u64;
-        let out = proc.feed(&buf[..n]);
+        let out = proc.feed(&buf[..n])?; // L6: aşırı büyük mesajda fail-closed
         if !out.is_empty() {
             dst.write_all(&out).await?;
         }

@@ -51,8 +51,16 @@ impl Engine {
     /// Maskeli değeri döndürür (orijinalle AYNI byte uzunluğunda). Maskeleme
     /// yapılmadıysa veya uzunluk korunamıyorsa None (fail-open).
     pub fn mask(&self, column: &str, value: &str) -> Option<String> {
+        self.mask_styled(column, value, false)
+    }
+
+    /// H11: tip-farkında maskeleme. numeric_safe true ise (kolon int/numeric)
+    /// maske '0' ile yapılır → maskeli değer geçerli bir sayı kalır ve istemci
+    /// sürücüsü type-casting hatası vermez (Go MaskStyled paritesi). Aksi halde '*'.
+    pub fn mask_styled(&self, column: &str, value: &str, numeric_safe: bool) -> Option<String> {
         let k = self.classify(column, value)?;
-        let masked = mask_for(k, value);
+        let mb = if numeric_safe { b'0' } else { b'*' };
+        let masked = mask_for(k, value, mb);
         if masked.len() == value.len() {
             Some(masked)
         } else {
@@ -74,14 +82,33 @@ fn scan_value(v: &str) -> Option<Kind> {
         Some(Kind::Iban)
     } else if valid_email(v) {
         Some(Kind::Email)
-    } else if valid_luhn(v) {
+    } else if is_bare_numeric(v) && valid_luhn(v) {
         Some(Kind::Card)
-    } else if looks_phone_tr(v) {
-        // G-01/G-03: değerin tamamı telefon ise maskele (alias/ifade sızıntısını önler).
+    } else if is_bare_numeric(v) && looks_phone_tr(v) {
+        // H6: değerin TAMAMI sade bir telefon ise maskele; serbest metindeki
+        // gömülü rakamlar (harf içeren) kapsam dışı -> veri bozulmaz (Go paritesi).
         Some(Kind::Phone)
     } else {
         None
     }
+}
+
+/// H6: değer yalnızca rakam ve sayı-ayraçlarından mı oluşuyor (harf yok)?
+/// Kart/telefon değer-taramasında serbest-metin yanlış-pozitifini önler.
+fn is_bare_numeric(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() {
+        return false;
+    }
+    let mut has_digit = false;
+    for c in s.bytes() {
+        match c {
+            b'0'..=b'9' => has_digit = true,
+            b' ' | b'-' | b'.' | b'+' | b'(' | b')' | b'/' => {}
+            _ => return false,
+        }
+    }
+    has_digit
 }
 
 // ---- Doğrulayıcılar ----
@@ -200,41 +227,41 @@ pub fn looks_phone_tr(s: &str) -> bool {
 
 // ---- Maskeleme (hep aynı byte uzunluğu) ----
 
-fn mask_middle(s: &str, front: usize, back: usize) -> String {
+fn mask_middle(s: &str, front: usize, back: usize, mb: u8) -> String {
     let mut b = s.as_bytes().to_vec();
     let len = b.len();
     if front + back >= len {
         for x in b.iter_mut() {
-            *x = b'*';
+            *x = mb;
         }
     } else {
         for x in b.iter_mut().take(len - back).skip(front) {
-            *x = b'*';
+            *x = mb;
         }
     }
     String::from_utf8(b).unwrap_or_else(|_| s.to_string())
 }
 
-fn mask_email(s: &str) -> String {
+fn mask_email(s: &str, mb: u8) -> String {
     match s.find('@') {
         Some(at) if at > 1 => {
             let mut b = s.as_bytes().to_vec();
             for x in b.iter_mut().take(at).skip(1) {
-                *x = b'*';
+                *x = mb;
             }
             String::from_utf8(b).unwrap_or_else(|_| s.to_string())
         }
-        _ => mask_middle(s, 1, 0),
+        _ => mask_middle(s, 1, 0, mb),
     }
 }
 
-fn mask_for(k: Kind, s: &str) -> String {
+fn mask_for(k: Kind, s: &str, mb: u8) -> String {
     match k {
-        Kind::Tc => mask_middle(s, 3, 2),
-        Kind::Card => mask_middle(s, 0, 4),
-        Kind::Phone => mask_middle(s, 3, 0),
-        Kind::Email => mask_email(s),
-        Kind::Iban => mask_middle(s, 4, 4),
+        Kind::Tc => mask_middle(s, 3, 2, mb),
+        Kind::Card => mask_middle(s, 0, 4, mb),
+        Kind::Phone => mask_middle(s, 3, 0, mb),
+        Kind::Email => mask_email(s, mb),
+        Kind::Iban => mask_middle(s, 4, 4, mb),
     }
 }
 
@@ -303,5 +330,27 @@ mod tests {
         assert_eq!(e.mask("city", "İstanbul"), None);
         // değer taraması (beklenmedik kolon)
         assert!(e.mask("notlar", "10000000146").is_some());
+    }
+
+    #[test]
+    fn mask_styled_numeric() {
+        // H11: sayısal-güvenli maske '0' ile yapılır -> maskeli değer geçerli
+        // sayı kalır (istemci type-cast çökmesi önlenir). Orta '0', ilk3+son2 korunur.
+        let e = Engine::new();
+        assert_eq!(e.mask_styled("tc_kimlik", "10000000146", true).as_deref(), Some("10000000046"));
+        assert_eq!(e.mask_styled("tc_kimlik", "10000000146", false).as_deref(), Some("100******46"));
+    }
+
+    #[test]
+    fn h6_no_false_positive_on_free_text() {
+        // H6: harf içeren serbest metin kart/telefon sanılıp maskelenmemeli.
+        let e = Engine::new();
+        assert_eq!(e.mask("aciklama", "siparis 321234567 numarali"), None);
+        assert_eq!(e.mask("aciklama", "Fatura No 4111111111111111 odendi"), None);
+        // sade numaralar hâlâ yakalanmalı
+        assert!(e.mask("aciklama", "4111 1111 1111 1111").is_some());
+        assert!(e.mask("aciklama", "5551234567").is_some());
+        assert!(is_bare_numeric("+90 (555) 123-45-67"));
+        assert!(!is_bare_numeric("abc123"));
     }
 }
