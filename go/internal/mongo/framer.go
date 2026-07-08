@@ -147,9 +147,23 @@ func (p *Processor) maskDocSeq(b []byte) {
 	}
 }
 
+// maxDepth: BSON iç içe geçme üst sınırı. Özyineleme stack-overflow'u
+// kurtarılamaz (recover ile yakalanamaz) bir fatal çökmedir; kötücül/bozuk bir
+// yanıt derin-nested BSON ile proxy'yi düşürebilir (G-06 türevi DoS). MongoDB'nin
+// varsayılan BSON nesting limiti 100'dür; 200 gerçek dokümanları asla etkilemez.
+const maxDepth = 200
+
 // maskDoc bir BSON dokümanını özyinelemeli gezer; anahtarı PII kolonuyla eşleşen
-// string alanları YERİNDE maskeler. Diğer tipler atlanır (fail-open).
+// string alanları YERİNDE maskeler.
 func (p *Processor) maskDoc(doc []byte) {
+	p.maskDocDepth(doc, 0)
+}
+
+// maskDocDepth: her BSON tipinin byte uzunluğunu doğru hesaplar; böylece maskeye
+// konu olmayan tipleri (decimal128, regex, symbol...) ATLAYIP devam eder — ilk
+// bilinmeyen alanda durup arkadaki PII'yi sızdırmaz. Yalnızca gerçekten bozuk bir
+// tip byte'ında güvenli durur (fail-open). depth: özyineleme derinliği koruması.
+func (p *Processor) maskDocDepth(doc []byte, depth int) {
 	if len(doc) < 5 {
 		return
 	}
@@ -192,17 +206,61 @@ func (p *Processor) maskDoc(doc []byte) {
 			if sub < 5 || off+sub > len(doc) {
 				return
 			}
-			p.maskDoc(doc[off : off+sub])
+			if depth+1 <= maxDepth {
+				p.maskDocDepth(doc[off:off+sub], depth+1)
+			} else if p.OnFailOpen != nil {
+				p.OnFailOpen() // derinlik sınırı: alt ağaç maskelenmeden geçer
+			}
 			off += sub
+		case 0x0D, 0x0E: // javascript, symbol: string-kodlu (maskelenmez, atla)
+			if off+4 > len(doc) {
+				return
+			}
+			slen := int(binary.LittleEndian.Uint32(doc[off : off+4]))
+			if slen < 1 {
+				return
+			}
+			off += 4 + slen
+		case 0x0F: // code_w_scope: ilk int32 = toplam uzunluk (kendisi dahil)
+			if off+4 > len(doc) {
+				return
+			}
+			total := int(binary.LittleEndian.Uint32(doc[off : off+4]))
+			if total < 4 {
+				return
+			}
+			off += total
+		case 0x0C: // dbpointer (deprecated): int32 strlen + str + 12(ObjectId)
+			if off+4 > len(doc) {
+				return
+			}
+			slen := int(binary.LittleEndian.Uint32(doc[off : off+4]))
+			if slen < 1 {
+				return
+			}
+			off += 4 + slen + 12
+		case 0x0B: // regex: iki cstring (pattern + flags)
+			z1 := bytes.IndexByte(doc[off:], 0)
+			if z1 < 0 {
+				return
+			}
+			off += z1 + 1
+			z2 := bytes.IndexByte(doc[off:], 0)
+			if z2 < 0 {
+				return
+			}
+			off += z2 + 1
 		case 0x01, 0x09, 0x11, 0x12: // double, datetime, timestamp, int64
 			off += 8
+		case 0x13: // decimal128
+			off += 16
 		case 0x10: // int32
 			off += 4
 		case 0x08: // bool
 			off++
 		case 0x07: // ObjectId
 			off += 12
-		case 0x0A, 0xFF, 0x7F: // null, minKey, maxKey
+		case 0x0A, 0x06, 0xFF, 0x7F: // null, undefined, minKey, maxKey (0 byte)
 			// 0 byte
 		case 0x05: // binary: len(4) + subtype(1) + bytes
 			if off+4 > len(doc) {
@@ -211,7 +269,7 @@ func (p *Processor) maskDoc(doc []byte) {
 			blen := int(binary.LittleEndian.Uint32(doc[off : off+4]))
 			off += 4 + 1 + blen
 		default:
-			return // bilinmeyen tip -> güvenli dur
+			return // gerçekten bilinmeyen/bozuk tip -> güvenli dur
 		}
 		if off > len(doc) {
 			return
