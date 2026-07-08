@@ -247,8 +247,13 @@ kullanılabilirliğini düşürmemesini sağlar.
   e-posta) bu satırlarda da değer-taramasıyla maskelenir; ayrıca client komutları
   izlenerek binary sonuç setleri algılanabilir (`WatchClient`+`BinaryNext`, güvenlik
   ağı, birim testli). Her durumda **veri bütünlüğü korunur** (aynı-uzunlukta maske).
-  **Kalan boşluk:** binary yolda telefon ve kolon-adına göre garantili maskeleme,
-  metin-DIŞI tiplerde saklanan PII (gelecek çalışma).
+  **Denetim düzeltmesi (C4):** pgproto artık RowDescription'daki **format kodunu**
+  okur; bir sonuç seti binary ise DataRow metin gibi maskelenmez — `strict` modda
+  **fail-closed** (iletmeden kapat), aksi halde fail-open + `OnFailOpen` sinyali
+  (gözlemlenebilir). Böylece binary değerlerin sessizce sızması/yanlışlıkla
+  bozulması engellenir. **Kalan mimari sınır:** sayısal kolonda (int/bigint)
+  saklanan PII'nin binary yolda aynı-uzunlukta maskelenmesi tanımlı değildir
+  (gelecek çalışma; bkz. §9.1).
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
@@ -256,8 +261,69 @@ kullanılabilirliğini düşürmemesini sağlar.
   senaryolarda yapılmış; bellek (RSS) ve CPU süresi de profillenmiştir. Detaylı
   flamegraph/pprof analizi ise gelecek çalışmadır.
 - **Yanlış pozitif/negatif:** Değer taraması, checksum'lı güçlü sinyallere
-  dayandırılarak yanlış pozitif azaltılmıştır; telefon değer-taramasından
-  kasıtlı çıkarılmıştır.
+  dayandırılarak yanlış pozitif azaltılmıştır. Kart ve telefon değer-taramasında,
+  serbest metindeki gömülü rakamların yanlışlıkla PII sanılıp veriyi bozmasını
+  önlemek için değerin **harf içermeyen sade bir sayı** olması şartı aranır (H6).
+
+---
+
+### 9.1 Güvenlik ve Tamlık Denetimi
+
+Projeye, geliştirmenin sonunda kapsamlı bir **iç denetim** uygulanmıştır: ağır
+testler (üç protokol parser'ında toplam **~121M fuzz çalıştırması** — sıfır çökme;
+`staticcheck` + `go vet` temiz; CI'da `go test -race`) ve dört bağımsız derinlemesine
+kod incelemesi (PostgreSQL, MySQL, MongoDB+motor, proxy çekirdeği+Rust). Toplam
+**37 bulgu** çıkarılmış; büyük çoğunluğu **fail-open ilkesinin sızıntıları *sessiz*
+kılması** temasında toplanmıştır: bağlantı çalışmaya devam eder ama maskeleme
+atlanır. Bulgular önem sırasına göre ele alınmış; kod düzeltmeleri regresyon
+testleriyle birlikte commit'lenmiştir.
+
+**Düzeltilen başlıca bulgular (özet):**
+
+| Kod | Sorun | Düzeltme |
+|-----|-------|----------|
+| C1 | Panic recover yanlış goroutine'de → tek bozuk yanıt tüm proxy'yi çökertir | recover her iki veri-düzlemi goroutine'ine taşındı |
+| C2/H5 | Mongo `compressors=snappy` / legacy OP_REPLY → maskeleme baypas | OP_MSG-dışı opcode fail-open sinyali + `strict`'te fail-closed |
+| C3 | PostgreSQL COPY (toplu dışa aktarım) maskelemeyi baypas eder | CopyData tespiti → fail-open sinyali + `strict` fail-closed |
+| C4 | PG binary-format değerleri sessizce sızıyor | RowDescription format kodu okunur; binary'de fail-closed/sinyal |
+| C5 | non-TLS'te SSLRequest tünellenip baypas + deadlock | `refuseSSL`: SSLRequest'e `'N'`, upstream'e iletmez |
+| H4 | MySQL `compress=true` → sonuç seti maskesiz | Handshake'ten `CLIENT_COMPRESS`/`ZSTD` bitleri kırpılır |
+| H6 | Luhn/telefon yanlış-pozitifi serbest metni bozar | `isBareNumeric` şartı (harf içeren değer PII sayılmaz) |
+| H9/H10/M7 | Handshake deadline yok · Accept CPU-spin · drain yok | Handshake timeout + backoff + `WaitGroup` drain |
+| H11/L6 | Rust tip-farkında değil (type-cast çökmesi) · gevşek eşik | `mask_styled` (numeric→'0') + fail-closed 16MB |
+| M3 | Yinelenen `user` → rol karışıklığı | `ReadStartupUser` fail-closed reddeder |
+| L2 | Config gömülü kuralları siler; `value_scan` sessiz kapanır | Kurallar birleştirilir; `value_scan` varsayılan açık |
+| L9/L10 | CI'da race/staticcheck/fuzz/tarama yok; HEALTHCHECK yok | CI genişletildi; Docker HEALTHCHECK + digest notu |
+
+Ek olarak, önceden %0 kapsamlı güvenlik-kritik yollar (ör. `ReadStartupUser`,
+Mongo kind-1 doküman dizisi, MySQL binary karışık-tip satır) için regresyon
+testleri yazılmış; tüm kod tabanı `gofmt`/`cargo fmt` ile standartlaştırılmıştır.
+
+**Bilinen sınırlar / gelecek çalışma (dürüst kapsamlandırma).** Aşağıdaki bulgular,
+ya mimari olarak MVP dışıdır ya da **canlı bir veritabanına karşı entegrasyon testi**
+gerektirdiğinden (bu turda ölçüm ortamı kapalıydı) güvenli biçimde otomatik
+düzeltilememiştir; strict mod bunların çoğunda güvenli tarafa (fail-closed) düşer:
+
+- **Sayısal PII (H2/M4):** int/bigint/decimal kolonda saklanan TC/telefon/kart,
+  binary yolda aynı-uzunlukta anlamlı maskelenemez (bir tamsayıyı "redakte edilmiş
+  ama geçerli" başka bir tamsayıya çevirmek tanımsızdır). Metin yolda değer-taraması
+  yakalar; PG binary'de `strict` fail-closed devrededir.
+- **MySQL durum makinesi (H3/M5/M6):** COM_STMT_PREPARE yanıtının modellenmesi,
+  klasik (deprecate-EOF'suz) istemciler ve session-state-tracking'li OK paketi —
+  gerçek MySQL'e karşı entegrasyon testiyle doğrulanmalıdır.
+- **Rust veri düzlemi (H1):** yalnız PostgreSQL adaptörünü içerir; MySQL/MongoDB,
+  TLS, rol politikası ve hot-reload Go referansında vardır. Rust bir performans
+  karşılaştırma PoC'sidir.
+- **Gömülü/yapısal PII (H8/M2):** JSONB, dizi ve hata mesajı (`ErrorResponse`
+  DETAIL) içindeki gömülü PII, tam-değer eşleşmesine dayanan değer-taramasıyla
+  yakalanmaz; bağlamsal (regex/NER) tarama gelecek çalışmadır.
+- **TLS (M10/M11):** sertifika döndürme, TLS zorunlu kılma ve MySQL/Mongo için
+  proxy→DB şifrelemesi; **checksum'lı OP_MSG (M8)** ve aynı-uzunluk maskesinin
+  kısmi bilgi sızıntısı (L1, e-posta domain'i) tasarım gereği kabul edilmiştir.
+
+Rol-tabanlı politikanın yalnız PostgreSQL'de kullanıcıdan türetilmesi (H7) ve
+metrik uçlarının varsayılan token'sızlığı (M9) gibi yapılandırma tuzakları,
+başlangıçta **açık uyarılarla** görünür kılınmıştır.
 
 ---
 
