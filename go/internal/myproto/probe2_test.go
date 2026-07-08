@@ -12,14 +12,14 @@ import (
 func TestStripCompression(t *testing.T) {
 	body := []byte{0x0a}
 	body = append(body, "8.0.30"...)
-	body = append(body, 0)                             // server_version null
-	body = append(body, 1, 2, 3, 4)                    // connid
-	body = append(body, 5, 6, 7, 8, 9, 10, 11, 12)     // auth-data-1
-	body = append(body, 0)                             // filler
-	body = append(body, 0x20, 0x00)                    // düşük caps: COMPRESS set
-	body = append(body, 0x21)                          // charset
-	body = append(body, 0x02, 0x00)                    // status
-	body = append(body, 0x00, 0x04)                    // üst caps: ZSTD set
+	body = append(body, 0)                         // server_version null
+	body = append(body, 1, 2, 3, 4)                // connid
+	body = append(body, 5, 6, 7, 8, 9, 10, 11, 12) // auth-data-1
+	body = append(body, 0)                         // filler
+	body = append(body, 0x20, 0x00)                // düşük caps: COMPRESS set
+	body = append(body, 0x21)                      // charset
+	body = append(body, 0x02, 0x00)                // status
+	body = append(body, 0x00, 0x04)                // üst caps: ZSTD set
 	orig := len(body)
 
 	stripCompression(body)
@@ -56,10 +56,10 @@ func TestProbeBinaryMixedTypes(t *testing.T) {
 	}
 
 	var stream []byte
-	stream = append(stream, myPkt(1, []byte{0x03})...) // 3 kolon
-	stream = append(stream, myPkt(2, fullColDef("id", 3))...)        // LONG (4 bayt)
+	stream = append(stream, myPkt(1, []byte{0x03})...)                 // 3 kolon
+	stream = append(stream, myPkt(2, fullColDef("id", 3))...)          // LONG (4 bayt)
 	stream = append(stream, myPkt(3, fullColDef("tc_kimlik", 253))...) // VAR_STRING
-	stream = append(stream, myPkt(4, fullColDef("created", 12))...)  // DATETIME (lenenc)
+	stream = append(stream, myPkt(4, fullColDef("created", 12))...)    // DATETIME (lenenc)
 
 	// Binary satır: header 0x00 + null-bitmap(1) + değerler.
 	binRow := []byte{0x00, 0x00}

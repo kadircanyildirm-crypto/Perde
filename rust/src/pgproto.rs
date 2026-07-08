@@ -26,7 +26,12 @@ fn is_numeric_oid(oid: u32) -> bool {
 
 impl<'a> Processor<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Processor { buf: Vec::new(), last_cols: Vec::new(), col_types: Vec::new(), engine }
+        Processor {
+            buf: Vec::new(),
+            last_cols: Vec::new(),
+            col_types: Vec::new(),
+            engine,
+        }
     }
 
     /// Yeni byte'ları işler; iletilecek (gerekiyorsa maskelenmiş) byte'ları döndürür.
@@ -99,7 +104,7 @@ impl<'a> Processor<'a> {
             };
             cols.push(String::from_utf8_lossy(&body[off..off + z]).into_owned());
             let field_start = off + z + 1; // sabit 18 byte alan başı
-            // H11: typeOID = tabloOID(4)+kolonNo(2) sonrası (offset +6), 4 byte.
+                                           // H11: typeOID = tabloOID(4)+kolonNo(2) sonrası (offset +6), 4 byte.
             let mut oid = 0u32;
             if field_start + 10 <= body.len() {
                 oid = u32::from_be_bytes([
@@ -140,7 +145,11 @@ impl<'a> Processor<'a> {
             }
             let col = self.last_cols.get(i).map(String::as_str).unwrap_or("");
             // H11: kolon sayısal tipse maske '0' ile yapılır (type-cast çökmesi önlenir).
-            let numeric = self.col_types.get(i).map(|&o| is_numeric_oid(o)).unwrap_or(false);
+            let numeric = self
+                .col_types
+                .get(i)
+                .map(|&o| is_numeric_oid(o))
+                .unwrap_or(false);
             // Değeri sahiplenerek al ki body'yi sonra mutable ödünç alabilelim.
             if let Ok(v) = std::str::from_utf8(&body[off..off + l]) {
                 let val = v.to_string();

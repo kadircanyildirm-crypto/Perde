@@ -22,7 +22,7 @@ func buildRowDesc(cols []string) []byte {
 	binary.BigEndian.PutUint16(body, uint16(len(cols)))
 	for _, c := range cols {
 		body = append(body, c...)
-		body = append(body, 0)                 // null-terminated ad
+		body = append(body, 0)                   // null-terminated ad
 		body = append(body, make([]byte, 18)...) // sabit 18 byte alan
 	}
 	return frame('T', body)

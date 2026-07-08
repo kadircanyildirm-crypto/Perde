@@ -56,7 +56,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{name:<15} {tc:<12} {card:<19} {phone:<12} {email}");
     }
 
-    println!("\n✔ {} satır ŞİFRELİ bağlantı üzerinden alındı.", rows.len());
+    println!(
+        "\n✔ {} satır ŞİFRELİ bağlantı üzerinden alındı.",
+        rows.len()
+    );
     println!("ℹ  TLS ile konuşuldu; proxy trafiği çözüp maskeledi, yeniden şifreledi.");
     Ok(())
 }

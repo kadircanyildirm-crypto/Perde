@@ -60,8 +60,8 @@ func ValidTC(s string) bool {
 	if d(0) == 0 {
 		return false
 	}
-	odd := d(0) + d(2) + d(4) + d(6) + d(8)  // 1,3,5,7,9. haneler
-	even := d(1) + d(3) + d(5) + d(7)        // 2,4,6,8. haneler
+	odd := d(0) + d(2) + d(4) + d(6) + d(8) // 1,3,5,7,9. haneler
+	even := d(1) + d(3) + d(5) + d(7)       // 2,4,6,8. haneler
 	c10 := ((odd * 7) - even) % 10
 	if c10 < 0 {
 		c10 += 10

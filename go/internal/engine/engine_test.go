@@ -93,7 +93,10 @@ func TestLooksPhoneTR(t *testing.T) {
 // TestMaskSameLength maskenin HER ZAMAN aynı byte uzunluğunu koruduğunu doğrular
 // (bu, paketi bozmadan yeniden yazmanın anahtarı).
 func TestMaskSameLength(t *testing.T) {
-	cases := []struct{ kind Kind; in string }{
+	cases := []struct {
+		kind Kind
+		in   string
+	}{
 		{KindTC, "10000000146"},
 		{KindCard, "4111111111111111"},
 		{KindCard, "340000000000009"}, // 15 haneli (Amex) da olur

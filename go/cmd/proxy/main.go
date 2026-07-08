@@ -4,7 +4,8 @@
 // FAZ 2: db->client'ı protokole göre parse et.
 // FAZ 4: DataRow/satır içindeki hassas verileri YERİNDE maskele.
 // FAZ 5: Protokol-seçmeli — aynı motor, PostgreSQL veya MySQL adaptörü
-//        (VK_PROTO=postgres|mysql). Eklenti mimarisinin kanıtı.
+//
+//	(VK_PROTO=postgres|mysql). Eklenti mimarisinin kanıtı.
 //
 // Çalıştırma:
 //
@@ -43,7 +44,7 @@ var quiet = os.Getenv("VK_QUIET") != ""
 var logValues = os.Getenv("VK_LOG_VALUES") != ""
 
 // Dayanıklılık ayarları (G-05, G-07).
-var maxConns = envInt("VK_MAX_CONNS", 0)                                  // 0 = sınırsız
+var maxConns = envInt("VK_MAX_CONNS", 0)                                    // 0 = sınırsız
 var idleTimeout = time.Duration(envInt("VK_IDLE_TIMEOUT", 0)) * time.Second // 0 = kapalı
 
 // handshakeTimeout el-sıkışma/başlangıç fazını (TLS + StartupMessage + upstream
@@ -129,7 +130,32 @@ type streamProc interface {
 	Flush() error
 }
 
+// runHealthcheck, container HEALTHCHECK'i için /healthz'i yoklar (L10). distroless'ta
+// kabuk/curl olmadığından binary'nin kendisi sağlık kontrolü yapar. VK_METRICS
+// tanımsızsa (panel kapalı) sağlıklı sayılır.
+func runHealthcheck() {
+	addr := os.Getenv("VK_METRICS")
+	if addr == "" {
+		os.Exit(0)
+	}
+	client := http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + addr + "/healthz")
+	if err != nil {
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		runHealthcheck() // container HEALTHCHECK giriş noktası (L10)
+		return
+	}
+
 	proto := getenv("VK_PROTO", "postgres")
 	listenAddr := getenv("VK_LISTEN", "127.0.0.1:6432")
 	upstreamAddr := getenv("VK_UPSTREAM", "127.0.0.1:5432")

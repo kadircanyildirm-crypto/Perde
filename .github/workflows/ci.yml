@@ -6,30 +6,68 @@ on:
 
 jobs:
   go:
-    name: Go — build, vet, test, SCA
+    name: Go — fmt, vet, staticcheck, race-test, SCA
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
-      - name: build & vet & test
+      - name: gofmt (biçim kontrolü — L9)
+        working-directory: go
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt gerektiren dosyalar:"; echo "$unformatted"; exit 1
+          fi
+      - name: build & vet
         working-directory: go
         run: |
           go build ./...
           go vet ./...
-          go test ./...
+      - name: staticcheck (statik analiz — L9)
+        working-directory: go
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@latest
+          staticcheck ./...
+      - name: test -race (yarış dedektörü — L9; ubuntu'da cgo var)
+        working-directory: go
+        run: go test -race -count=1 ./...
       - name: govulncheck (bağımlılık zafiyet taraması — G-15)
         working-directory: go
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
-  rust:
-    name: Rust — test, SCA
+  go-fuzz:
+    name: Go — fuzz smoke (parser'lar panik-güvenli mi)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: fuzz smoke (her parser 40s — L9)
+        working-directory: go
+        run: |
+          for pkg in pgproto myproto mongo; do
+            echo "=== fuzz $pkg ==="
+            go test ./internal/$pkg/ -run=x -fuzz=FuzzFeed -fuzztime=40s
+          done
+
+  rust:
+    name: Rust — fmt, clippy, test, SCA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: rustup bileşenleri
+        run: rustup component add rustfmt clippy
+      - name: cargo fmt --check (biçim — L9)
+        working-directory: rust
+        run: cargo fmt --check
+      - name: cargo clippy (lint — L9; bin+testler, uyarılar hata)
+        working-directory: rust
+        run: cargo clippy --bins --tests -- -D warnings
       - name: cargo test
         working-directory: rust
         run: cargo test
@@ -40,9 +78,17 @@ jobs:
           cargo audit
 
   docker:
-    name: Docker — proxy imajı derlenir
+    name: Docker — imaj derle + zafiyet taraması
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: build image
         run: docker build -t verikalkani-proxy:ci .
+      - name: Trivy imaj taraması (tedarik-zinciri — L9)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: verikalkani-proxy:ci
+          format: table
+          exit-code: "0" # raporla ama CI'yı kırma (bilgilendirme)
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true

@@ -14,10 +14,10 @@ func TestReadLenenc(t *testing.T) {
 		hdr int
 		ok  bool
 	}{
-		{[]byte{0x05}, 5, 1, true},               // 1 byte
+		{[]byte{0x05}, 5, 1, true},                  // 1 byte
 		{[]byte{0xfc, 0x10, 0x01}, 0x0110, 3, true}, // 272
 		{[]byte{0xfd, 0x01, 0x00, 0x00}, 1, 4, true},
-		{[]byte{0xfb}, 0, 0, false}, // NULL işareti -> geçersiz uzunluk
+		{[]byte{0xfb}, 0, 0, false},       // NULL işareti -> geçersiz uzunluk
 		{[]byte{0xfc, 0x01}, 0, 0, false}, // yetersiz byte
 		{[]byte{}, 0, 0, false},
 	}
@@ -187,7 +187,7 @@ func TestBinaryResultSetMasked(t *testing.T) {
 	}
 
 	var stream []byte
-	stream = append(stream, myPkt(1, []byte{0x01})...)               // 1 kolon
+	stream = append(stream, myPkt(1, []byte{0x01})...)                 // 1 kolon
 	stream = append(stream, myPkt(2, fullColDef("tc_kimlik", 253))...) // VAR_STRING
 	// Binary satır: 0x00 header + 1 byte null-bitmap + lenenc string değeri.
 	binRow := []byte{0x00, 0x00, 0x0b}

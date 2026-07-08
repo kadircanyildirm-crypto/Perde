@@ -2,10 +2,13 @@
 // çerçeveleyici, parser'ı ve MASKELEYİCİSİ.
 //
 // FAZ 2: Sunucudan (DB) istemciye (uygulama) dönen akışı mesajlara böler ve
-//        RowDescription/DataRow parse eder.
+//
+//	RowDescription/DataRow parse eder.
+//
 // FAZ 4: DataRow içindeki hassas değerleri YERİNDE (aynı byte uzunluğunda)
-//        maskeler ve mesajı öyle iletir. Aynı uzunluk sayesinde mesajın uzunluk
-//        alanı değişmez -> paket bozulmaz.
+//
+//	maskeler ve mesajı öyle iletir. Aynı uzunluk sayesinde mesajın uzunluk
+//	alanı değişmez -> paket bozulmaz.
 //
 // Backend mesaj formatı (startup sonrası tüm mesajlar):
 //
@@ -48,14 +51,14 @@ type MaskFunc func(column, value string) (string, bool)
 // Şeffaflık/güvenlik: Anlamadığı hiçbir mesaja dokunmaz; parse edemezse veri
 // aynen geçer (fail-open). Bağlantı asla bozulmaz.
 type Processor struct {
-	buf      []byte   // henüz tamamlanmamış mesaj tamponu
-	lastCols []string // en son RowDescription'ın kolon adları
-	colTypes []uint32 // en son RowDescription'ın kolon tip OID'leri (tip-farkında maske)
-	binaryRS bool     // C4: mevcut sonuç seti binary format kodu içeriyor mu (maskelenemez)
-	inCopyOut bool    // C3: COPY ... TO STDOUT akışı içinde miyiz (CopyData maskelenemez)
+	buf       []byte   // henüz tamamlanmamış mesaj tamponu
+	lastCols  []string // en son RowDescription'ın kolon adları
+	colTypes  []uint32 // en son RowDescription'ın kolon tip OID'leri (tip-farkında maske)
+	binaryRS  bool     // C4: mevcut sonuç seti binary format kodu içeriyor mu (maskelenemez)
+	inCopyOut bool     // C3: COPY ... TO STDOUT akışı içinde miyiz (CopyData maskelenemez)
 
-	Out   io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
-	Mask  MaskFunc  // nil ise maskeleme yok (şeffaf)
+	Out  io.Writer // işlenmiş byte'lar buraya yazılır (client'a)
+	Mask MaskFunc  // nil ise maskeleme yok (şeffaf)
 	// MaskTyped set edilirse tip-farkında maskeleme için tercih edilir (kolon
 	// sayısal mı bilgisiyle) — sayısal kolonlarda type-casting hatasını önler.
 	MaskTyped func(column, value string, numeric bool) (string, bool)

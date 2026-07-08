@@ -67,10 +67,10 @@ func buildDeepDoc(depth int) []byte {
 	p, s := 0, total
 	for s > 5 {
 		binary.LittleEndian.PutUint32(b[p:p+4], uint32(s))
-		b[p+4] = 0x03      // embedded document tipi
-		b[p+5] = 0x00      // boş anahtar (cstring sonu)
-		b[p+s-1] = 0x00    // bu dokümanın sonlandırıcısı
-		p += 6             // child, [p+6]'dan başlar
+		b[p+4] = 0x03   // embedded document tipi
+		b[p+5] = 0x00   // boş anahtar (cstring sonu)
+		b[p+s-1] = 0x00 // bu dokümanın sonlandırıcısı
+		p += 6          // child, [p+6]'dan başlar
 		s -= 7
 	}
 	binary.LittleEndian.PutUint32(b[p:p+4], 5) // en iç boş doküman

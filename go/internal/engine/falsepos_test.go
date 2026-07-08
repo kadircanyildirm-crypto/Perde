@@ -10,10 +10,10 @@ func TestH6NoFalsePositiveOnFreeText(t *testing.T) {
 
 	// Maskelenmemesi gerekenler (serbest metin — harf var):
 	noMask := []string{
-		"siparis 321234567 numarali urun",     // içindeki rakamlar sahte telefon oluşturur
-		"Fatura No 4111111111111111 odendi",   // Luhn-geçerli kart gömülü ama metin
-		"Oda 5, koltuk 55512345 67",           // dağınık rakamlar
-		"aciklama: 90 5551234567 nolu hat",    // baştaki 90 + numara
+		"siparis 321234567 numarali urun",   // içindeki rakamlar sahte telefon oluşturur
+		"Fatura No 4111111111111111 odendi", // Luhn-geçerli kart gömülü ama metin
+		"Oda 5, koltuk 55512345 67",         // dağınık rakamlar
+		"aciklama: 90 5551234567 nolu hat",  // baştaki 90 + numara
 	}
 	for _, v := range noMask {
 		if _, ok := e.Mask("aciklama", v); ok {

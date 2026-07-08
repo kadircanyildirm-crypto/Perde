@@ -63,5 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn env_num<T: std::str::FromStr>(key: &str, def: T) -> T {
-    std::env::var(key).ok().and_then(|s| s.parse().ok()).unwrap_or(def)
+    std::env::var(key)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(def)
 }

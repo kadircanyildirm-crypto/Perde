@@ -2,10 +2,11 @@
 //
 // Tüm sayaçlar atomiktir. Tüm metotlar nil-güvenlidir (metrik kapalıyken çağrılar
 // sessizce yok sayılır). Uç noktalar:
-//   /metrics    -> Prometheus metin formatı (Grafana/Prometheus scrape hedefi)
-//   /api/stats  -> JSON (canlı panel için)
-//   /           -> canlı HTML panel
-//   /healthz    -> sağlık kontrolü (auth'suz)
+//
+//	/metrics    -> Prometheus metin formatı (Grafana/Prometheus scrape hedefi)
+//	/api/stats  -> JSON (canlı panel için)
+//	/           -> canlı HTML panel
+//	/healthz    -> sağlık kontrolü (auth'suz)
 package metrics
 
 import (

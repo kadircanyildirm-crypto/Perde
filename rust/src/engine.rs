@@ -24,17 +24,32 @@ impl Engine {
     pub fn new() -> Self {
         let mut m = HashMap::new();
         let rules: &[(&'static str, Kind)] = &[
-            ("tc_kimlik", Kind::Tc), ("tckn", Kind::Tc), ("tc", Kind::Tc), ("kimlik_no", Kind::Tc),
-            ("credit_card", Kind::Card), ("card", Kind::Card), ("kart", Kind::Card),
-            ("kart_no", Kind::Card), ("kredi_karti", Kind::Card),
-            ("phone", Kind::Phone), ("telefon", Kind::Phone), ("gsm", Kind::Phone), ("tel", Kind::Phone),
-            ("email", Kind::Email), ("e_posta", Kind::Email), ("eposta", Kind::Email), ("mail", Kind::Email),
+            ("tc_kimlik", Kind::Tc),
+            ("tckn", Kind::Tc),
+            ("tc", Kind::Tc),
+            ("kimlik_no", Kind::Tc),
+            ("credit_card", Kind::Card),
+            ("card", Kind::Card),
+            ("kart", Kind::Card),
+            ("kart_no", Kind::Card),
+            ("kredi_karti", Kind::Card),
+            ("phone", Kind::Phone),
+            ("telefon", Kind::Phone),
+            ("gsm", Kind::Phone),
+            ("tel", Kind::Phone),
+            ("email", Kind::Email),
+            ("e_posta", Kind::Email),
+            ("eposta", Kind::Email),
+            ("mail", Kind::Email),
             ("iban", Kind::Iban),
         ];
         for (k, v) in rules {
             m.insert(*k, *v);
         }
-        Engine { column_rules: m, value_scan: true }
+        Engine {
+            column_rules: m,
+            value_scan: true,
+        }
     }
 
     fn classify(&self, column: &str, value: &str) -> Option<Kind> {
@@ -49,7 +64,9 @@ impl Engine {
     }
 
     /// Maskeli değeri döndürür (orijinalle AYNI byte uzunluğunda). Maskeleme
-    /// yapılmadıysa veya uzunluk korunamıyorsa None (fail-open).
+    /// yapılmadıysa veya uzunluk korunamıyorsa None (fail-open). Go `Mask`
+    /// paritesi; testlerde kullanılır (binary yolda mask_styled tercih edilir).
+    #[allow(dead_code)]
     pub fn mask(&self, column: &str, value: &str) -> Option<String> {
         self.mask_styled(column, value, false)
     }
@@ -114,7 +131,10 @@ fn is_bare_numeric(s: &str) -> bool {
 // ---- Doğrulayıcılar ----
 
 fn only_digits(s: &str) -> String {
-    s.bytes().filter(u8::is_ascii_digit).map(|b| b as char).collect()
+    s.bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|b| b as char)
+        .collect()
 }
 
 /// T.C. Kimlik No doğrular (11 hane + checksum).
@@ -143,7 +163,7 @@ pub fn valid_tc(s: &str) -> bool {
 pub fn valid_luhn(s: &str) -> bool {
     let digits = only_digits(s);
     let n = digits.len();
-    if n < 13 || n > 19 {
+    if !(13..=19).contains(&n) {
         return false;
     }
     let mut sum = 0i32;
@@ -189,7 +209,11 @@ pub fn valid_email(s: &str) -> bool {
 
 /// TR IBAN doğrular (26 karakter, TR ön eki, mod-97 == 1).
 pub fn valid_iban_tr(s: &str) -> bool {
-    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_uppercase();
+    let s: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase();
     if s.len() != 26 {
         return false;
     }
@@ -274,7 +298,13 @@ mod tests {
         for s in ["10000000146", "19191919190"] {
             assert!(valid_tc(s), "{s} geçerli olmalı");
         }
-        for s in ["00000000000", "12345678901", "11111111111", "1234567890", "29292929292"] {
+        for s in [
+            "00000000000",
+            "12345678901",
+            "11111111111",
+            "1234567890",
+            "29292929292",
+        ] {
             assert!(!valid_tc(s), "{s} geçersiz olmalı");
         }
     }
@@ -293,7 +323,11 @@ mod tests {
     fn iban() {
         assert!(valid_iban_tr("TR330006100519786457841326"));
         assert!(valid_iban_tr("TR33 0006 1005 1978 6457 8413 26"));
-        for s in ["TR330006100519786457841327", "DE89370400440532013000", "XX330006100519786457841326"] {
+        for s in [
+            "TR330006100519786457841327",
+            "DE89370400440532013000",
+            "XX330006100519786457841326",
+        ] {
             assert!(!valid_iban_tr(s));
         }
     }
@@ -321,10 +355,19 @@ mod tests {
     #[test]
     fn mask_len_and_content() {
         let e = Engine::new();
-        assert_eq!(e.mask("credit_card", "4111111111111111").as_deref(), Some("************1111"));
-        assert_eq!(e.mask("email", "ahmet@example.com").as_deref(), Some("a****@example.com"));
+        assert_eq!(
+            e.mask("credit_card", "4111111111111111").as_deref(),
+            Some("************1111")
+        );
+        assert_eq!(
+            e.mask("email", "ahmet@example.com").as_deref(),
+            Some("a****@example.com")
+        );
         assert_eq!(e.mask("phone", "5551234567").as_deref(), Some("555*******"));
-        assert_eq!(e.mask("tc_kimlik", "10000000146").as_deref(), Some("100******46"));
+        assert_eq!(
+            e.mask("tc_kimlik", "10000000146").as_deref(),
+            Some("100******46")
+        );
         // hassas olmayan -> None
         assert_eq!(e.mask("full_name", "Ahmet Yılmaz"), None);
         assert_eq!(e.mask("city", "İstanbul"), None);
@@ -337,8 +380,14 @@ mod tests {
         // H11: sayısal-güvenli maske '0' ile yapılır -> maskeli değer geçerli
         // sayı kalır (istemci type-cast çökmesi önlenir). Orta '0', ilk3+son2 korunur.
         let e = Engine::new();
-        assert_eq!(e.mask_styled("tc_kimlik", "10000000146", true).as_deref(), Some("10000000046"));
-        assert_eq!(e.mask_styled("tc_kimlik", "10000000146", false).as_deref(), Some("100******46"));
+        assert_eq!(
+            e.mask_styled("tc_kimlik", "10000000146", true).as_deref(),
+            Some("10000000046")
+        );
+        assert_eq!(
+            e.mask_styled("tc_kimlik", "10000000146", false).as_deref(),
+            Some("100******46")
+        );
     }
 
     #[test]
@@ -346,7 +395,10 @@ mod tests {
         // H6: harf içeren serbest metin kart/telefon sanılıp maskelenmemeli.
         let e = Engine::new();
         assert_eq!(e.mask("aciklama", "siparis 321234567 numarali"), None);
-        assert_eq!(e.mask("aciklama", "Fatura No 4111111111111111 odendi"), None);
+        assert_eq!(
+            e.mask("aciklama", "Fatura No 4111111111111111 odendi"),
+            None
+        );
         // sade numaralar hâlâ yakalanmalı
         assert!(e.mask("aciklama", "4111 1111 1111 1111").is_some());
         assert!(e.mask("aciklama", "5551234567").is_some());

@@ -62,8 +62,8 @@ type Processor struct {
 	colsRemaining   int
 	cols            []string
 	colTypes        []byte // kolon tiplerini binary çözümü için saklar
-	binaryRS        bool // içinde bulunulan sonuç seti binary mi
-	strictViolation bool // strict modda kapatma sinyali
+	binaryRS        bool   // içinde bulunulan sonuç seti binary mi
+	strictViolation bool   // strict modda kapatma sinyali
 }
 
 var errFailClosed = errors.New("myproto: strict mod — binary sonuç seti, bağlantı kapatıldı")
@@ -124,9 +124,9 @@ func stripCompression(body []byte) {
 	for i < len(body) && body[i] != 0 { // server_version (null-terminated) atla
 		i++
 	}
-	i++                                 // null sonlandırıcı
-	i += 13                             // connid(4) + auth-data-1(8) + filler(1)
-	if i+2 <= len(body) {               // düşük yetenek bayrakları (2 byte, LE)
+	i++                   // null sonlandırıcı
+	i += 13               // connid(4) + auth-data-1(8) + filler(1)
+	if i+2 <= len(body) { // düşük yetenek bayrakları (2 byte, LE)
 		body[i] &^= 0x20 // CLIENT_COMPRESS = bit 5, düşük byte'ta
 	}
 	up := i + 2 + 1 + 2 // lower(2) + charset(1) + status(2) -> üst bayraklar
@@ -266,7 +266,7 @@ func parseColumnName(body []byte) (string, bool) {
 		}
 	}
 	n, hdr, ok := readLenenc(body[off:]) // name
-	if !ok || n > uint64(len(body)) { // G-16: taşma koruması
+	if !ok || n > uint64(len(body)) {    // G-16: taşma koruması
 		return "", false
 	}
 	s := off + hdr

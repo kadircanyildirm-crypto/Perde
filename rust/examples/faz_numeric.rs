@@ -41,14 +41,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "{:<16} {:<10} {}",
                 v,
                 if parses { "EVET ✔" } else { "HAYIR ✗" },
-                if v.contains('*') { "'*' -> ÇÖKME riski" } else { "rakam maskesi -> güvenli" }
+                if v.contains('*') {
+                    "'*' -> ÇÖKME riski"
+                } else {
+                    "rakam maskesi -> güvenli"
+                }
             );
         }
     }
 
     println!();
     if all_ok {
-        println!("✔ Sayısal kolon maskeli ama HÂLÂ geçerli tamsayı — type-casting çökmesi ÖNLENDİ.");
+        println!(
+            "✔ Sayısal kolon maskeli ama HÂLÂ geçerli tamsayı — type-casting çökmesi ÖNLENDİ."
+        );
     } else {
         println!("✗ Maskeli değer sayı değil — istemci sürücüsü çökerdi!");
     }

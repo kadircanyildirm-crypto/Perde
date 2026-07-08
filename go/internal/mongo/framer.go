@@ -10,8 +10,9 @@
 // entegrasyonu aynı arayüzle düz bir eklentidir.
 //
 // OP_MSG paketi:
-//   | msgLen(4,LE) | requestID(4) | responseTo(4) | opCode(4,LE=2013) |
-//   | flagBits(4) | section(kind 1 byte + gövde)... |
+//
+//	| msgLen(4,LE) | requestID(4) | responseTo(4) | opCode(4,LE=2013) |
+//	| flagBits(4) | section(kind 1 byte + gövde)... |
 package mongo
 
 import (
