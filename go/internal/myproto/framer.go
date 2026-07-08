@@ -111,6 +111,30 @@ func (p *Processor) write(b []byte) error {
 	return err
 }
 
+// stripCompression MySQL initial handshake (greeting) paketinden CLIENT_COMPRESS
+// (0x20) ve CLIENT_ZSTD_COMPRESSION_ALGORITHM (1<<26) yetenek bitlerini temizler.
+// H4: sunucu sıkıştırmayı desteklemiyor gibi görünür -> uyumlu istemci sıkıştırma
+// müzakere etmez. Aksi halde sıkıştırılmış paketler framer'da parse edilemez ve
+// tüm sonuç seti maskesiz sızar. Yalnız bit temizleme -> paket uzunluğu değişmez.
+func stripCompression(body []byte) {
+	if len(body) < 2 || body[0] != 0x0a {
+		return
+	}
+	i := 1
+	for i < len(body) && body[i] != 0 { // server_version (null-terminated) atla
+		i++
+	}
+	i++                                 // null sonlandırıcı
+	i += 13                             // connid(4) + auth-data-1(8) + filler(1)
+	if i+2 <= len(body) {               // düşük yetenek bayrakları (2 byte, LE)
+		body[i] &^= 0x20 // CLIENT_COMPRESS = bit 5, düşük byte'ta
+	}
+	up := i + 2 + 1 + 2 // lower(2) + charset(1) + status(2) -> üst bayraklar
+	if up+2 <= len(body) {
+		body[up+1] &^= 0x04 // CLIENT_ZSTD (1<<26) = üst 2 byte'ın yüksek byte'ında bit 2
+	}
+}
+
 func (p *Processor) process(pkt []byte) {
 	body := pkt[4:]
 	if len(body) == 0 {
@@ -120,7 +144,11 @@ func (p *Processor) process(pkt []byte) {
 
 	switch p.ph {
 	case phaseAuth:
-		// Greeting (0x0a) beklenir; auth OK(0x00)/ERR(0xff) -> komut fazı.
+		// Greeting (0x0a): sunucunun ilan ettiği sıkıştırma yeteneklerini kırp
+		// (H4). Auth OK(0x00)/ERR(0xff) -> komut fazı.
+		if b0 == 0x0a {
+			stripCompression(body)
+		}
 		if b0 == 0x00 || b0 == 0xff {
 			p.ph = phaseIdle
 		}
