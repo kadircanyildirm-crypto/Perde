@@ -251,9 +251,9 @@ kullanılabilirliğini düşürmemesini sağlar.
   okur; bir sonuç seti binary ise DataRow metin gibi maskelenmez — `strict` modda
   **fail-closed** (iletmeden kapat), aksi halde fail-open + `OnFailOpen` sinyali
   (gözlemlenebilir). Böylece binary değerlerin sessizce sızması/yanlışlıkla
-  bozulması engellenir. **Kalan mimari sınır:** sayısal kolonda (int/bigint)
-  saklanan PII'nin binary yolda aynı-uzunlukta maskelenmesi tanımlı değildir
-  (gelecek çalışma; bkz. §9.1).
+  bozulması engellenir. MySQL binary yolunda ise sayısal (int/bigint) PII
+  kolonları artık **sıfırlanarak** maskelenir (aynı byte genişliği, değer 0 →
+  geçerli sayı; H2/M4, bkz. §9.1).
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
@@ -295,35 +295,39 @@ testleriyle birlikte commit'lenmiştir.
 | L2 | Config gömülü kuralları siler; `value_scan` sessiz kapanır | Kurallar birleştirilir; `value_scan` varsayılan açık |
 | L9/L10 | CI'da race/staticcheck/fuzz/tarama yok; HEALTHCHECK yok | CI genişletildi; Docker HEALTHCHECK + digest notu |
 
-Ek olarak, önceden %0 kapsamlı güvenlik-kritik yollar (ör. `ReadStartupUser`,
-Mongo kind-1 doküman dizisi, MySQL binary karışık-tip satır) için regresyon
-testleri yazılmış; tüm kod tabanı `gofmt`/`cargo fmt` ile standartlaştırılmıştır.
+**İkinci düzeltme turu (Denetim #10–#15).** İlk turda "gelecek iş" olarak
+belgelenen bulguların büyük kısmı ikinci turda kod + regresyon testiyle kapatılmıştır:
 
-**Bilinen sınırlar / gelecek çalışma (dürüst kapsamlandırma).** Aşağıdaki bulgular,
-ya mimari olarak MVP dışıdır ya da **canlı bir veritabanına karşı entegrasyon testi**
-gerektirdiğinden (bu turda ölçüm ortamı kapalıydı) güvenli biçimde otomatik
-düzeltilememiştir; strict mod bunların çoğunda güvenli tarafa (fail-closed) düşer:
+| Kod | Sorun | Düzeltme |
+|-----|-------|----------|
+| H2/M4 | Sayısal (int/bigint) PII binary yolda maskelenmiyor | Değer LE tamsayı okunur; PII kolonuysa (yalnız kolon-adı kuralı) hücre **sıfırlanır** — aynı genişlik, değer 0 |
+| H3/M5/M6 | MySQL prepared/klasik/session-OK durum makinesi kayması | `phasePrepareDefs` (PREPARE yanıtı atlanır) + `phaseRowsFirst` (klasik ara-EOF) + `0xFE & len<0xffffff` (session-OK) |
+| H8/M2 | ErrorResponse/DETAIL'de gömülü PII sızıntısı | `engine.ScanText`: metin içi e-posta/IBAN/kart/TC'yi aynı-uzunlukta maskeler (doğrulayıcıyla teyit) |
+| M8 | Checksum'lı OP_MSG maskeleme sonrası CRC bozuluyor | CRC-32C yeniden hesaplanır (section'lar CRC hariç gezilir) |
+| M10 | TLS zorunlu değil; sertifika reload yok | `VK_TLS_REQUIRE` (downgrade reddi) + `GetCertificate` atomik reload |
+| H1 | Rust MySQL/Mongo önünde sessiz sızıntı | PG-dışı `VK_PROTO`'da **başlamayı reddeder** (fail-closed) |
+| L4/L5/L7 | Bayat binaryNext · 4096 kolon sınırı · Mongo metrik 0 | EXECUTE-dışı komut bayrağı sıfırlar · 65536 · `OnMask` sayacı |
 
-- **Sayısal PII (H2/M4):** int/bigint/decimal kolonda saklanan TC/telefon/kart,
-  binary yolda aynı-uzunlukta anlamlı maskelenemez (bir tamsayıyı "redakte edilmiş
-  ama geçerli" başka bir tamsayıya çevirmek tanımsızdır). Metin yolda değer-taraması
-  yakalar; PG binary'de `strict` fail-closed devrededir.
-- **MySQL durum makinesi (H3/M5/M6):** COM_STMT_PREPARE yanıtının modellenmesi,
-  klasik (deprecate-EOF'suz) istemciler ve session-state-tracking'li OK paketi —
-  gerçek MySQL'e karşı entegrasyon testiyle doğrulanmalıdır.
-- **Rust veri düzlemi (H1):** yalnız PostgreSQL adaptörünü içerir; MySQL/MongoDB,
-  TLS, rol politikası ve hot-reload Go referansında vardır. Rust bir performans
-  karşılaştırma PoC'sidir.
-- **Gömülü/yapısal PII (H8/M2):** JSONB, dizi ve hata mesajı (`ErrorResponse`
-  DETAIL) içindeki gömülü PII, tam-değer eşleşmesine dayanan değer-taramasıyla
-  yakalanmaz; bağlamsal (regex/NER) tarama gelecek çalışmadır.
-- **TLS (M10/M11):** sertifika döndürme, TLS zorunlu kılma ve MySQL/Mongo için
-  proxy→DB şifrelemesi; **checksum'lı OP_MSG (M8)** ve aynı-uzunluk maskesinin
-  kısmi bilgi sızıntısı (L1, e-posta domain'i) tasarım gereği kabul edilmiştir.
+Ek olarak, önceden %0 kapsamlı güvenlik-kritik yollar (`ReadStartupUser`, PREPARE
+akışı, Mongo kind-1, sayısal binary, checksum, TLS reload) için regresyon testleri
+yazılmış; tüm kod tabanı `gofmt`/`cargo fmt` ile standartlaştırılmış, CI `-race` +
+`staticcheck` + fuzz-smoke + `clippy` ile sertleştirilmiştir.
 
-Rol-tabanlı politikanın yalnız PostgreSQL'de kullanıcıdan türetilmesi (H7) ve
-metrik uçlarının varsayılan token'sızlığı (M9) gibi yapılandırma tuzakları,
-başlangıçta **açık uyarılarla** görünür kılınmıştır.
+**Kalan bilinen sınırlar (gerçek gelecek iş).**
+
+- **PG genişletilmiş sorgu — bayat RowDescription (M1):** önbellekli prepared
+  statement yeniden Execute edildiğinde sunucu RowDescription göndermez; yalnız
+  kolon-adına dayanan telefon maskesi ve sayısal-tip bayrağı bir önceki sorgudan
+  kalabilir. Checksum'lı türler (TC/kart/IBAN/e-posta) değer-taramasıyla yine
+  yakalanır. Tam çözüm istemci-tarafı Bind/Describe izlemesi gerektirir.
+- **Proxy→DB TLS: MySQL/Mongo (M11):** upstream şifreleme yalnız PostgreSQL'de.
+  MySQL/Mongo için protokole özgü upstream-TLS müzakeresi + TLS'li DB ile
+  entegrasyon testi gerekir.
+- **MySQL >16MB çok-paketli satır (L3):** tek satır 16MB'ı aşarsa `0xffffff`
+  devam paketleri birleştirilmez (nadir kenar durum).
+- **Aynı-uzunluk maskesi (L1, tasarım gereği):** e-posta domain'i ve kısmi
+  bilgi (kart son-4) açıkta kalır — bu, paket boyunu değiştirmeme kısıtının
+  zorunlu sonucudur.
 
 ---
 
