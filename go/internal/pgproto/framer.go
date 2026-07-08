@@ -24,6 +24,7 @@ import (
 const maxMsgLen = 16 << 20
 
 var errMsgTooLarge = errors.New("pgproto: mesaj boyutu sınırı aşıldı")
+var errDupUser = errors.New("pgproto: yinelenen 'user' parametresi (rol karışıklığı riski)")
 
 // Backend mesaj tipleri (ilgilendiklerimiz).
 const (
@@ -197,13 +198,20 @@ func ReadStartupUser(r io.Reader) (user string, raw []byte, ok bool, err error) 
 		return "", raw, false, nil
 	}
 	// protokol(4) sonrası key\0value\0 çiftleri; "user" ara.
+	// M3: yinelenen "user" -> rol karışıklığı riski (proxy ilk'i, DB son'u görebilir
+	// -> maskeleme kararı DB'nin gördüğü kullanıcıdan sapabilir). Fail-closed.
 	parts := bytes.Split(body[4:], []byte{0})
+	found := false
 	for i := 0; i+1 < len(parts); i += 2 {
 		if string(parts[i]) == "user" {
-			return string(parts[i+1]), raw, true, nil
+			if found {
+				return "", raw, false, errDupUser
+			}
+			user = string(parts[i+1])
+			found = true
 		}
 	}
-	return "", raw, true, nil
+	return user, raw, true, nil // geçerli startup: user boş olsa da ok=true
 }
 
 // maskDataRow satırdaki değerleri gezip hassas olanları YERİNDE maskeler.

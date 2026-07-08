@@ -304,6 +304,14 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 			return
 		}
 		client = up
+	} else if proto == "postgres" {
+		// C5: TLS kapalıyken SSLRequest'i reddet (baypas + deadlock önleme).
+		up, err := refuseSSL(client)
+		if err != nil {
+			log.Printf("✗ SSLRequest reddi (%s): %v", peer, err)
+			return
+		}
+		client = up
 	}
 
 	// Hardening: ölü upstream'de sonsuza kadar beklememek için timeout.

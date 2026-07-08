@@ -68,7 +68,18 @@ func (p *Processor) Feed(chunk []byte) error {
 			return nil // kısmi mesaj
 		}
 		msg := p.buf[:msgLen]
-		p.process(msg)
+		// C2/H5: OP_MSG dışı mesajlar (OP_COMPRESSED=2012 sıkıştırma, OP_REPLY=1
+		// legacy) maskelenemez. Eskiden sessizce iletiliyordu -> istemci
+		// compressors=snappy ile maskelemeyi tümüyle baypas edebiliyordu. Artık
+		// fail-open sinyali verilir (gözlemlenebilirlik) ve strict'te kapatılır.
+		if !p.process(msg) {
+			if p.OnFailOpen != nil {
+				p.OnFailOpen()
+			}
+			if p.Strict {
+				return errFailClosed // iletmeden kapat (baypası engelle)
+			}
+		}
 		if err := p.write(msg); err != nil {
 			return err
 		}
@@ -93,35 +104,43 @@ func (p *Processor) write(b []byte) error {
 	return err
 }
 
-func (p *Processor) process(msg []byte) {
-	if len(msg) < 20 {
-		return
+// process bir mesajı işler; OP_MSG tanınıp gezildiyse true, tanınmayan opcode
+// (OP_COMPRESSED/OP_REPLY/OP_QUERY — maskelenemez) durumunda false döner.
+func (p *Processor) process(msg []byte) bool {
+	if len(msg) < 16 {
+		return false // başlık yok — tanınmadı
 	}
 	if int32(binary.LittleEndian.Uint32(msg[12:16])) != opMsg {
-		return // sadece OP_MSG'i işliyoruz
+		return false // OP_MSG değil -> maskelenemez (sıkıştırma/legacy)
+	}
+	if len(msg) < 20 {
+		return true // OP_MSG ama flagBits/section yok (zararsız, PII taşımaz)
 	}
 	off := 20 // header(16) + flagBits(4)
+	// Not: mesaj OP_MSG olarak TANINDI; aşağıdaki erken çıkışlar en-iyi-çaba
+	// gezinmenin sınırına ulaşınca olur (bozuk section) ve true döner — bunlar
+	// bilinmeyen-opcode baypası DEĞİLdir, o yüzden fail-open sinyali verilmez.
 	for off < len(msg) {
 		kind := msg[off]
 		off++
 		switch kind {
 		case 0: // tek BSON doküman
 			if off+4 > len(msg) {
-				return
+				return true
 			}
 			dlen := int(binary.LittleEndian.Uint32(msg[off : off+4]))
 			if dlen < 5 || off+dlen > len(msg) {
-				return
+				return true
 			}
 			p.maskDoc(msg[off : off+dlen])
 			off += dlen
 		case 1: // doküman dizisi: size(4) + cstring id + docs...
 			if off+4 > len(msg) {
-				return
+				return true
 			}
 			size := int(binary.LittleEndian.Uint32(msg[off : off+4]))
 			if size < 5 || off+size > len(msg) {
-				return
+				return true
 			}
 			inner := msg[off+4 : off+size]
 			if z := bytes.IndexByte(inner, 0); z >= 0 {
@@ -129,9 +148,10 @@ func (p *Processor) process(msg []byte) {
 			}
 			off += size
 		default:
-			return // bilinmeyen bölüm -> güvenli dur
+			return true // bilinmeyen bölüm -> güvenli dur
 		}
 	}
+	return true
 }
 
 // maskDocSeq ardışık BSON dokümanlarını gezer.

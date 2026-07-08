@@ -10,8 +10,33 @@ import (
 	"verikalkani/internal/certs"
 )
 
-// PostgreSQL SSLRequest sihirli kodu (protocol.h).
+// PostgreSQL SSLRequest / GSSENCRequest sihirli kodları (protocol.h).
 const pgSSLRequestCode = 80877103
+const pgGSSEncRequestCode = 80877104
+
+// refuseSSL, TLS KAPALI PostgreSQL modunda istemcinin SSLRequest/GSSENCRequest'ini
+// karşılar ve tek-byte 'N' (desteklenmiyor) yanıtı verir; bu istekleri upstream'e
+// İLETMEZ. C5: aksi halde istemci ile DB, proxy'nin çerçeveleyemediği bir TLS
+// tüneli kurar (maskeleme tümüyle baypas) VE DB'nin tek-byte 'S'/'N' yanıtı
+// framer'da tamponlanıp asla iletilmediğinden bağlantı deadlock olur. SSLRequest
+// olmayan ilk mesajın 8 baytını prefixConn ile geri koyar (gerçek StartupMessage).
+func refuseSSL(client net.Conn) (net.Conn, error) {
+	for {
+		hdr := make([]byte, 8)
+		if _, err := io.ReadFull(client, hdr); err != nil {
+			return client, err
+		}
+		length := binary.BigEndian.Uint32(hdr[0:4])
+		code := binary.BigEndian.Uint32(hdr[4:8])
+		if length == 8 && (code == pgSSLRequestCode || code == pgGSSEncRequestCode) {
+			if _, err := client.Write([]byte{'N'}); err != nil { // SSL/GSS desteklenmiyor
+				return client, err
+			}
+			continue // sıradaki mesajı bekle (gerçek StartupMessage veya tekrar istek)
+		}
+		return &prefixConn{Conn: client, prefix: hdr}, nil // SSLRequest değil -> geri koy
+	}
+}
 
 // selfSignedTLS bellek içi kendinden imzalı bir sertifikayla TLS yapılandırması
 // üretir (VK_TLS_CERT/VK_TLS_KEY verilmediğinde). İstemci sslmode=require ile
