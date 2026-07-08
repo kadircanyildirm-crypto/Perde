@@ -46,6 +46,18 @@ var logValues = os.Getenv("VK_LOG_VALUES") != ""
 var maxConns = envInt("VK_MAX_CONNS", 0)                                  // 0 = sınırsız
 var idleTimeout = time.Duration(envInt("VK_IDLE_TIMEOUT", 0)) * time.Second // 0 = kapalı
 
+// handshakeTimeout el-sıkışma/başlangıç fazını (TLS + StartupMessage + upstream
+// dial) sınırlar. idleTimeout'tan BAĞIMSIZDIR: uzun-ömürlü sorguları öldürmeden
+// yalnız kurulum fazındaki slowloris'i kapatır (H9). 0 = kapalı.
+var handshakeTimeout = time.Duration(envInt("VK_HANDSHAKE_TIMEOUT", 15)) * time.Second
+
+// drainTimeout graceful shutdown'da uçuştaki bağlantıların tamamlanması için
+// beklenen azami süre (M7). Aşılırsa süreç yine de çıkar.
+var drainTimeout = time.Duration(envInt("VK_DRAIN_TIMEOUT", 10)) * time.Second
+
+// connWg uçuştaki bağlantı goroutine'lerini izler (graceful drain, M7).
+var connWg sync.WaitGroup
+
 // Upstream (proxy→DB) TLS ayarları (G-08). Sadece PostgreSQL.
 var upstreamTLS = os.Getenv("VK_UPSTREAM_TLS") != ""
 var upstreamInsecure = os.Getenv("VK_UPSTREAM_TLS_INSECURE") != ""
@@ -210,15 +222,27 @@ func main() {
 		log.Printf("    eşzamanlı bağlantı limiti: %d", maxConns)
 	}
 
+	// H10: Accept kalıcı hatada tight-loop'a girip CPU yakmasın diye büyüyen backoff.
+	acceptDelay := 0
 	for {
 		client, err := ln.Accept()
 		if err != nil {
 			if shuttingDown.Load() {
-				return // dinleyici kapatıldı -> temiz çık
+				break // dinleyici kapatıldı -> drain'e geç
 			}
-			log.Printf("accept hatası: %v", err)
+			if acceptDelay == 0 {
+				acceptDelay = 5
+			} else {
+				acceptDelay *= 2
+			}
+			if acceptDelay > 1000 {
+				acceptDelay = 1000 // en fazla 1 sn
+			}
+			log.Printf("accept hatası: %v (%d ms backoff)", err, acceptDelay)
+			time.Sleep(time.Duration(acceptDelay) * time.Millisecond)
 			continue
 		}
+		acceptDelay = 0 // başarılı accept -> backoff sıfırla
 		if sem != nil {
 			select {
 			case sem <- struct{}{}: // slot alındı
@@ -228,12 +252,25 @@ func main() {
 				continue
 			}
 		}
+		connWg.Add(1) // M7: drain için say
 		go func(c net.Conn) {
+			defer connWg.Done()
 			if sem != nil {
 				defer func() { <-sem }()
 			}
 			handleConnection(c, upstreamAddr, proto, tlsCfg, met)
 		}(client)
+	}
+
+	// M7: graceful drain — uçuştaki bağlantıların tamamlanmasını bekle (timeout'lu).
+	log.Printf("⏳ açık bağlantılar tamamlanıyor (en fazla %s)...", drainTimeout)
+	done := make(chan struct{})
+	go func() { connWg.Wait(); close(done) }()
+	select {
+	case <-done:
+		log.Printf("✓ tüm bağlantılar tamamlandı, çıkılıyor")
+	case <-time.After(drainTimeout):
+		log.Printf("⚠ drain zaman aşımı (%s) — zorla çıkılıyor", drainTimeout)
 	}
 }
 
@@ -250,6 +287,13 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 
 	met.OnConnOpen() // aktif bağlantı sayacı (kapanışta OnConnClose azaltır)
 	setNoDelay(client)
+
+	// H9: el-sıkışma/başlangıç fazına deadline — TLS + StartupMessage + dial
+	// süresini sınırlar (slowloris). Kurulum bitince temizlenir ki uzun-ömürlü
+	// sorgular etkilenmesin.
+	if handshakeTimeout > 0 {
+		_ = client.SetDeadline(time.Now().Add(handshakeTimeout))
+	}
 
 	// PostgreSQL + TLS: SSLRequest'i karşıla, gerekirse bağlantıyı TLS'e yükselt.
 	// Yükseltme sonrası akış çözülmüş (decrypted) olur; maskeleme normal işler.
@@ -330,14 +374,33 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 	onFailOpen := func() { met.OnFailOpen() }
 	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen, met)
 
+	// H9: kurulum bitti — el-sıkışma deadline'ını kaldır (veri fazı idleTimeout'a
+	// veya sınırsıza döner; uzun sorgular kesilmez).
+	if handshakeTimeout > 0 {
+		_ = client.SetDeadline(time.Time{})
+		_ = server.SetDeadline(time.Time{})
+	}
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 	var c2s, s2c int64
+
+	// C1: her iki yön AYRI goroutine'de çalışır; parse/maskeleme panik'i buralarda
+	// olur. recover'ı bu goroutine'lere koymak şart — aksi halde tek bozuk yanıt
+	// TÜM süreci çökertir. Panik'te iki ucu da kapat ki diğer goroutine unblock olsun.
+	guard := func(dir string) {
+		if r := recover(); r != nil {
+			log.Printf("⚠ goroutine panic kurtarıldı (%s %s): %v", dir, peer, r)
+			_ = client.Close()
+			_ = server.Close()
+		}
+	}
 
 	// client -> db: şeffaf kopya. MySQL'de ayrıca komutları izleyip binary
 	// (prepared) sonuç setlerini işaretler (bozulmadan geçirilmeleri için).
 	go func() {
 		defer wg.Done()
+		defer guard("client→db")
 		if proto == "mysql" {
 			c2s, _ = myproto.WatchClient(server, client, &binaryNext)
 		} else {
@@ -349,6 +412,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 	// db -> client: adaptör üzerinden maskeleyerek ilet.
 	go func() {
 		defer wg.Done()
+		defer guard("db→client")
 		s2c, _ = pipeThroughProcessor(server, proc, met)
 		halfCloseWrite(client)
 	}()
