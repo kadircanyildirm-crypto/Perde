@@ -19,8 +19,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"io"
 )
+
+// castagnoli, OP_MSG checksum'ı (CRC-32C) için tablo (M8).
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
 // maxMsgLen tek bir OP_MSG için üst sınır (G-06: bellek DoS önleme).
 const maxMsgLen = 16 << 20
@@ -40,6 +44,11 @@ type Processor struct {
 	// G-02: strict mod + fail-open gözlem.
 	Strict     bool
 	OnFailOpen func()
+
+	// OnMask her OP_MSG mesajı için maskelenen alan sayısıyla çağrılır (L7:
+	// Mongo gözlemlenebilirliği — aksi halde satır sayaçları hep 0 kalırdı).
+	OnMask func(masked int)
+	masked int // mevcut mesajda maskelenen alan sayısı
 }
 
 var errFailClosed = errors.New("mongo: strict mod — parse edilemedi, bağlantı kapatıldı")
@@ -73,6 +82,7 @@ func (p *Processor) Feed(chunk []byte) error {
 		// legacy) maskelenemez. Eskiden sessizce iletiliyordu -> istemci
 		// compressors=snappy ile maskelemeyi tümüyle baypas edebiliyordu. Artık
 		// fail-open sinyali verilir (gözlemlenebilirlik) ve strict'te kapatılır.
+		p.masked = 0
 		if !p.process(msg) {
 			if p.OnFailOpen != nil {
 				p.OnFailOpen()
@@ -80,6 +90,8 @@ func (p *Processor) Feed(chunk []byte) error {
 			if p.Strict {
 				return errFailClosed // iletmeden kapat (baypası engelle)
 			}
+		} else if p.OnMask != nil {
+			p.OnMask(p.masked) // L7: bu mesaj için maskeleme sayacı
 		}
 		if err := p.write(msg); err != nil {
 			return err
@@ -117,30 +129,40 @@ func (p *Processor) process(msg []byte) bool {
 	if len(msg) < 20 {
 		return true // OP_MSG ama flagBits/section yok (zararsız, PII taşımaz)
 	}
+	// M8: checksumPresent (flagBits bit 0) set ise mesajın SON 4 byte'ı CRC-32C'dir
+	// (bir section değil). Section'ları bu 4 byte'ı hariç tutarak (end) gez;
+	// maskeleme sonrası CRC'yi YENİDEN HESAPLA — aksi halde aynı-uzunlukta maske
+	// bile CRC'yi bozar ve istemci mesajı reddederdi (erişilebilirlik).
+	flags := binary.LittleEndian.Uint32(msg[16:20])
+	checksum := flags&0x01 != 0
+	end := len(msg)
+	if checksum && len(msg) >= 24 {
+		end = len(msg) - 4
+	}
 	off := 20 // header(16) + flagBits(4)
 	// Not: mesaj OP_MSG olarak TANINDI; aşağıdaki erken çıkışlar en-iyi-çaba
 	// gezinmenin sınırına ulaşınca olur (bozuk section) ve true döner — bunlar
 	// bilinmeyen-opcode baypası DEĞİLdir, o yüzden fail-open sinyali verilmez.
-	for off < len(msg) {
+	for off < end {
 		kind := msg[off]
 		off++
 		switch kind {
 		case 0: // tek BSON doküman
-			if off+4 > len(msg) {
+			if off+4 > end {
 				return true
 			}
 			dlen := int(binary.LittleEndian.Uint32(msg[off : off+4]))
-			if dlen < 5 || off+dlen > len(msg) {
+			if dlen < 5 || off+dlen > end {
 				return true
 			}
 			p.maskDoc(msg[off : off+dlen])
 			off += dlen
 		case 1: // doküman dizisi: size(4) + cstring id + docs...
-			if off+4 > len(msg) {
+			if off+4 > end {
 				return true
 			}
 			size := int(binary.LittleEndian.Uint32(msg[off : off+4]))
-			if size < 5 || off+size > len(msg) {
+			if size < 5 || off+size > end {
 				return true
 			}
 			inner := msg[off+4 : off+size]
@@ -151,6 +173,10 @@ func (p *Processor) process(msg []byte) bool {
 		default:
 			return true // bilinmeyen bölüm -> güvenli dur
 		}
+	}
+	if checksum && end == len(msg)-4 {
+		crc := crc32.Checksum(msg[:end], castagnoli)
+		binary.LittleEndian.PutUint32(msg[end:], crc)
 	}
 	return true
 }
@@ -216,6 +242,7 @@ func (p *Processor) maskDocDepth(doc []byte, depth int) {
 			if p.Mask != nil {
 				if masked, ok := p.Mask(key, string(val)); ok && len(masked) == len(val) {
 					copy(val, masked) // yerinde, aynı uzunluk
+					p.masked++        // L7: maskeleme sayacı
 				}
 			}
 			off = vs + slen

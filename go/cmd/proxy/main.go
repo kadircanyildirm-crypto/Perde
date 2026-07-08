@@ -495,7 +495,7 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 			}
 			return m, ok
 		}
-		return &mongo.Processor{Out: out, Mask: mongoMask, Strict: strict, OnFailOpen: onFailOpen}
+		return &mongo.Processor{Out: out, Mask: mongoMask, Strict: strict, OnFailOpen: onFailOpen, OnMask: met.OnRow}
 	default: // postgres
 		// PostgreSQL kolon tip OID'ini bildiğinden tip-farkında maske (kesin).
 		pgMaskTyped := func(col, val string, numeric bool) (string, bool) {

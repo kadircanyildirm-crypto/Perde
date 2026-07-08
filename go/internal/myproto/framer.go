@@ -185,7 +185,7 @@ func (p *Processor) process(pkt []byte) {
 		case 0x00, 0xfb, 0xfe, 0xff:
 			// tek paketlik yanıt
 		default:
-			if cnt, _, ok := readLenenc(body); ok && cnt > 0 && cnt < 4096 {
+			if cnt, _, ok := readLenenc(body); ok && cnt > 0 && cnt < 65536 { // L5: sınır 64K kolon
 				p.colsRemaining = int(cnt)
 				p.cols = p.cols[:0]
 				p.colTypes = p.colTypes[:0]
@@ -418,14 +418,17 @@ func scanCommands(buf []byte, binaryNext, prepareNext *atomic.Bool) []byte {
 		}
 		if buf[3] == 0 && plen >= 1 { // komut fazı: sıra no 0, gövdenin ilk byte'ı komut
 			switch buf[4] {
-			case 0x03: // COM_QUERY -> text sonuç seti
-				binaryNext.Store(false)
+			case 0x17: // COM_STMT_EXECUTE -> binary sonuç seti
+				binaryNext.Store(true)
 			case 0x16: // COM_STMT_PREPARE -> yanıt param+kolon tanımlarıdır (H3)
 				if prepareNext != nil {
 					prepareNext.Store(true)
 				}
-			case 0x17: // COM_STMT_EXECUTE -> binary sonuç seti
-				binaryNext.Store(true)
+				binaryNext.Store(false)
+			default: // COM_QUERY ve diğer tüm komutlar text/tek-paket üretir
+				// L4: bayat binaryNext'i sıfırla — yalnız EXECUTE'un HEMEN ardından
+				// gelen sonuç seti binary'dir; başka komut geldiğinde bayrak düşer.
+				binaryNext.Store(false)
 			}
 		}
 		buf = buf[total:]
