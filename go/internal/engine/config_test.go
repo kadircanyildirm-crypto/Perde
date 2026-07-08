@@ -20,9 +20,24 @@ func TestFromFile(t *testing.T) {
 	if m, ok := e.Mask("ssn", "12345678901"); !ok || len(m) != 11 || m == "12345678901" {
 		t.Errorf("ssn maskelenmedi: %q ok=%v", m, ok)
 	}
-	// value_scan kapalı ve email kuralı yok -> maskelenmemeli.
-	if _, ok := e.Mask("email", "a@b.com"); ok {
-		t.Error("value_scan kapalıyken kuralsız kolon maskelenmemeliydi")
+	// L2: yerleşik "email" kolon kuralı kısmi config'le SİLİNMEZ (merge) -> maskeli.
+	if _, ok := e.Mask("email", "a@b.com"); !ok {
+		t.Error("yerleşik email kolon kuralı korunmalıydı (L2 merge)")
+	}
+	// value_scan açıkça false -> yerleşik OLMAYAN kolonda değer-taraması yapılmaz.
+	if _, ok := e.Mask("aciklama", "a@b.com"); ok {
+		t.Error("value_scan=false iken kuralsız kolonda tarama olmamalı")
+	}
+
+	// L2: value_scan HİÇ belirtilmezse varsayılan AÇIK -> kuralsız kolonda taranır.
+	def := filepath.Join(dir, "def.json")
+	mustWrite(t, def, `{"column_rules":{"ssn":"tc_kimlik"}}`)
+	ed, err := FromFile(def)
+	if err != nil {
+		t.Fatalf("FromFile(def): %v", err)
+	}
+	if _, ok := ed.Mask("aciklama", "a@b.com"); !ok {
+		t.Error("value_scan belirtilmeyince varsayılan açık olmalı (L2)")
 	}
 
 	// Bilinmeyen tür -> hata.

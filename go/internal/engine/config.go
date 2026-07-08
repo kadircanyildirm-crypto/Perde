@@ -11,10 +11,13 @@ import (
 
 // Config, maskeleme kurallarının harici (JSON veya YAML) gösterimidir.
 type Config struct {
-	// ColumnRules: kolon adı -> PII türü.
+	// ColumnRules: kolon adı -> PII türü. Yerleşik kurallara EKLENİR/onları geçersiz
+	// kılar (L2: silmez) — böylece kısmi config yerleşik PII kapsamını kaybetmez.
 	ColumnRules map[string]string `json:"column_rules" yaml:"column_rules"`
 	// ValueScan: kolon kuralı olmayan değerlerde heuristik tarama açık mı?
-	ValueScan bool `json:"value_scan" yaml:"value_scan"`
+	// L2: belirtilmezse (nil) VARSAYILAN AÇIK — config unutulunca sessizce
+	// kapanıp sızıntı olmasın. Açıkça false verilirse kapanır.
+	ValueScan *bool `json:"value_scan" yaml:"value_scan"`
 	// Roles: rol adı -> politika. Boşsa rol-tabanlı maskeleme kapalıdır
 	// (tüm tespit edilenler maskelenir).
 	Roles map[string]RolePolicy `json:"roles" yaml:"roles"`
@@ -103,7 +106,7 @@ func (c *Config) EngineForRole(role string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{columnRules: rules, valueScan: c.ValueScan}
+	e := &Engine{columnRules: rules, valueScan: c.valueScanEnabled()}
 
 	if len(c.Roles) == 0 {
 		return e, nil // rol-tabanlı politika yok -> hepsini maskele
@@ -127,14 +130,22 @@ func (c *Config) EngineForRole(role string) (*Engine, error) {
 	return e, nil
 }
 
+// valueScanEnabled L2: value_scan belirtilmemişse (nil) varsayılan AÇIK.
+func (c *Config) valueScanEnabled() bool {
+	return c.ValueScan == nil || *c.ValueScan
+}
+
+// buildRules yerleşik kuralların ÜZERİNE config kurallarını ekler (L2: merge,
+// replace değil). Böylece kısmi bir config (ör. yalnız "ssn") yerleşik
+// tc_kimlik/email/phone/... kapsamını kaybetmez.
 func (c *Config) buildRules() (map[string]Kind, error) {
-	rules := make(map[string]Kind, len(c.ColumnRules))
+	rules := defaultColumnRules() // yerleşik kapsamla başla
 	for col, kindStr := range c.ColumnRules {
 		k, err := parseKind(kindStr)
 		if err != nil {
 			return nil, fmt.Errorf("kolon %q: %w", col, err)
 		}
-		rules[strings.ToLower(strings.TrimSpace(col))] = k
+		rules[strings.ToLower(strings.TrimSpace(col))] = k // ekle/geçersiz kıl
 	}
 	return rules, nil
 }

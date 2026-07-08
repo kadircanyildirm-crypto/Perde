@@ -20,18 +20,25 @@ type Engine struct {
 	allowedMask map[Kind]bool
 }
 
+// defaultColumnRules gömülü (yerleşik) kolon-adı -> PII türü haritasını döndürür.
+// Hem Default() hem config birleştirme (L2) bunu kullanır; harici config bu
+// yerleşik kapsamı SİLMEZ, üzerine ekler/geçersiz kılar.
+func defaultColumnRules() map[string]Kind {
+	return map[string]Kind{
+		"tc_kimlik": KindTC, "tckn": KindTC, "tc": KindTC, "kimlik_no": KindTC,
+		"credit_card": KindCard, "card": KindCard, "kart": KindCard,
+		"kart_no": KindCard, "kredi_karti": KindCard,
+		"phone": KindPhone, "telefon": KindPhone, "gsm": KindPhone, "tel": KindPhone,
+		"email": KindEmail, "e_posta": KindEmail, "eposta": KindEmail, "mail": KindEmail,
+		"iban": KindIBAN,
+	}
+}
+
 // Default varsayılan kolon kurallarıyla, değer taraması açık bir motor döndürür.
 func Default() *Engine {
 	return &Engine{
-		columnRules: map[string]Kind{
-			"tc_kimlik": KindTC, "tckn": KindTC, "tc": KindTC, "kimlik_no": KindTC,
-			"credit_card": KindCard, "card": KindCard, "kart": KindCard,
-			"kart_no": KindCard, "kredi_karti": KindCard,
-			"phone": KindPhone, "telefon": KindPhone, "gsm": KindPhone, "tel": KindPhone,
-			"email": KindEmail, "e_posta": KindEmail, "eposta": KindEmail, "mail": KindEmail,
-			"iban": KindIBAN,
-		},
-		valueScan: true,
+		columnRules: defaultColumnRules(),
+		valueScan:   true,
 	}
 }
 
@@ -46,8 +53,11 @@ func (e *Engine) Classify(column, value string) Kind {
 	return KindNone
 }
 
-// scanValue yalnızca KESİN sinyallerle (checksum'lı doğrulayıcılar) tür tahmin
-// eder. Telefon burada kasıtlı olarak yoktur (10 haneli her sayı telefon değildir).
+// scanValue kolon kuralı olmayan bir değeri güçlü doğrulayıcılarla sınıflandırır.
+// TC/IBAN/e-posta zaten tam-değer (çapalı/tam-uzunluk) eşleşir. Kart ve telefon
+// ise onlyDigits ile rakam süzdüğünden, serbest metindeki gömülü rakamların
+// yanlışlıkla PII sanılıp veriyi BOZMASINI önlemek için ek olarak isBareNumeric
+// şartı aranır (H6): değer harf içeriyorsa kart/telefon sayılmaz.
 func (e *Engine) scanValue(v string) Kind {
 	v = strings.TrimSpace(v)
 	switch {
@@ -57,11 +67,11 @@ func (e *Engine) scanValue(v string) Kind {
 		return KindIBAN
 	case ValidEmail(v):
 		return KindEmail
-	case ValidLuhn(v):
+	case isBareNumeric(v) && ValidLuhn(v):
 		return KindCard
-	case LooksPhoneTR(v):
-		// G-01/G-03: değerin TAMAMI bir telefon ise maskele (alias/ifade ile
-		// sızmayı önler). Aşırı-maskeleme, sızıntıya tercih edilir (gizlilik önceliği).
+	case isBareNumeric(v) && LooksPhoneTR(v):
+		// Değerin TAMAMI sade bir telefon numarası ise maskele. Aşırı-maskeleme
+		// sızıntıya tercih edilir ama serbest metin artık kapsam dışı (H6).
 		return KindPhone
 	}
 	return KindNone

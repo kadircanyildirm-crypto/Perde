@@ -17,6 +17,31 @@ func onlyDigits(s string) string {
 	return b.String()
 }
 
+// isBareNumeric değerin YALNIZCA rakam ve sayı-ayraçlarından (boşluk, tire, nokta,
+// artı, parantez, eğik çizgi) oluşup oluşmadığını söyler. H6: kart/telefon
+// değer-taramasında yanlış-pozitifi önler — "sipariş 321234567 numarası" gibi
+// serbest metinden onlyDigits ile rakam süzülüp yanlışlıkla PII sanılması ve
+// veri bozulması engellenir. En az bir rakam gerekir.
+func isBareNumeric(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	hasDigit := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c == ' ' || c == '-' || c == '.' || c == '+' || c == '(' || c == ')' || c == '/':
+			// izinli sayı-ayraçları
+		default:
+			return false // harf veya başka karakter -> serbest metin, PII sayısı değil
+		}
+	}
+	return hasDigit
+}
+
 // ValidTC bir T.C. Kimlik Numarasını doğrular:
 //   - 11 hane, tamamı rakam
 //   - ilk hane 0 olamaz
@@ -114,8 +139,9 @@ func mod97(num string) int {
 }
 
 // LooksPhoneTR değerin bir Türkiye telefon numarasına benzeyip benzemediğini
-// söyler. Değer taramasında YALANCI POZİTİF riski yüksek olduğu için sadece
-// kolon-adı kuralıyla birlikte kullanılır (bkz. engine.go).
+// söyler. Değer taramasında (engine.go scanValue) kullanılır ANCAK yalancı-pozitif
+// riski nedeniyle yalnızca isBareNumeric(v) ile birlikte — yani değer harf
+// içermeyen sade bir sayıysa (H6). Sadece rakam örüntüsüne bakar; ayraç toleranslıdır.
 func LooksPhoneTR(s string) bool {
 	d := onlyDigits(s)
 	switch {
