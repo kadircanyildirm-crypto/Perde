@@ -38,6 +38,8 @@ const (
 	msgCopyData         = 'd' // COPY veri paketi (satırlar)
 	msgCopyDone         = 'c' // COPY akışı sonu
 	msgCommandComplete  = 'C' // komut tamamlandı (akış sıfırlama)
+	msgErrorResponse    = 'E' // hata mesajı (alanlarında PII olabilir)
+	msgNoticeResponse   = 'N' // uyarı mesajı (alanlarında PII olabilir)
 )
 
 // MaskFunc verilen kolon+değer için maskeli değeri döndürür. İkinci dönüş false
@@ -63,6 +65,9 @@ type Processor struct {
 	// sayısal mı bilgisiyle) — sayısal kolonlarda type-casting hatasını önler.
 	MaskTyped func(column, value string, numeric bool) (string, bool)
 	OnRow     func(cols []string, vals []string, maskedCount int)
+	// ScanText set edilirse hata/uyarı mesajlarındaki gömülü PII taranıp
+	// aynı-uzunlukta maskelenir (H8/M2). nil ise bu mesajlar dokunulmadan geçer.
+	ScanText func(string) string
 
 	// G-02: Strict true ise fail-open (parse edilemeyen veri) durumunda bağlantı
 	// kapatılır (fail-closed). OnFailOpen, fail-open olayında çağrılır (gözlem).
@@ -162,8 +167,36 @@ func (p *Processor) process(msg []byte) bool {
 		}
 	case msgCopyDone, msgCommandComplete:
 		p.inCopyOut = false // akış bitti
+	case msgErrorResponse, msgNoticeResponse:
+		p.maskErrorFields(msg[5:]) // H8/M2: DETAIL vb. alanlardaki gömülü PII
 	}
 	return true
+}
+
+// maskErrorFields ErrorResponse/NoticeResponse alanlarını gezer ve her alan
+// değerindeki (cstring) gömülü PII'yi YERİNDE, aynı uzunlukta maskeler (H8/M2).
+// Gövde: [alanTipi(1)][değer\0]...[00]. Aynı-uzunluk → mesaj boyu değişmez.
+func (p *Processor) maskErrorFields(body []byte) {
+	if p.ScanText == nil {
+		return
+	}
+	off := 0
+	for off < len(body) {
+		ft := body[off]
+		off++
+		if ft == 0 { // alanlar sonlandırıcısı
+			return
+		}
+		z := bytes.IndexByte(body[off:], 0) // değer (cstring)
+		if z < 0 {
+			return
+		}
+		val := body[off : off+z]
+		if masked := p.ScanText(string(val)); len(masked) == len(val) {
+			copy(val, masked) // yerinde, aynı uzunluk
+		}
+		off += z + 1
+	}
 }
 
 // parseRowDescription kolon adlarını çıkarır.

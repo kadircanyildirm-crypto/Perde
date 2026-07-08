@@ -504,7 +504,7 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 			}
 			return m, ok
 		}
-		return &pgproto.Processor{Out: out, Mask: eng.Mask, MaskTyped: pgMaskTyped, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
+		return &pgproto.Processor{Out: out, Mask: eng.Mask, MaskTyped: pgMaskTyped, ScanText: eng.ScanText, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
 	}
 }
 

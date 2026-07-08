@@ -101,6 +101,12 @@ func ValidLuhn(s string) bool {
 
 var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$`)
 
+// Gömülü (metin İÇİNDE) PII taraması için çapasız kalıplar (H8/M2). Adaylar
+// ScanText'te doğrulayıcılarla (Luhn/checksum/mod-97) teyit edilir.
+var embedEmailRe = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+var embedDigitsRe = regexp.MustCompile(`\b\d{11,19}\b`)          // TC(11) veya kart(13-19) adayı
+var embedIBANRe = regexp.MustCompile(`\bTR[0-9A-Za-z]{24}\b`)   // TR IBAN adayı (26 karakter)
+
 // ValidEmail basit ama pratik bir e-posta doğrulaması yapar.
 func ValidEmail(s string) bool {
 	return emailRe.MatchString(strings.TrimSpace(s))

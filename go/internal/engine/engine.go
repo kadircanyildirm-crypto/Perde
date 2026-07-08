@@ -84,6 +84,43 @@ func (e *Engine) Mask(column, value string) (string, bool) {
 	return e.MaskStyled(column, value, false)
 }
 
+// allowed rol politikası bu türün maskelenmesine izin veriyor mu (allowedMask
+// nil ise tümü serbest).
+func (e *Engine) allowed(k Kind) bool {
+	return e.allowedMask == nil || e.allowedMask[k]
+}
+
+// ScanText metin İÇİNDEKİ gömülü PII'yi (e-posta, IBAN, kart, TC) bulup her birini
+// AYNI byte uzunluğunda maskeler; kalanı korur. Tam-değer eşleşmeyen yerler için:
+// PG hata mesajı DETAIL alanı, JSONB, dizi, serbest metin (H8/M2). Adaylar
+// checksum/Luhn/mod-97 ile teyit edilir → yanlış-pozitif düşük. Telefon, gömülü
+// taramada YOKtur (yalancı-pozitif metni bozar). Rol politikasına uyar.
+func (e *Engine) ScanText(s string) string {
+	if e.allowed(KindEmail) {
+		s = embedEmailRe.ReplaceAllStringFunc(s, func(m string) string {
+			return maskFor(KindEmail, m, '*')
+		})
+	}
+	if e.allowed(KindIBAN) {
+		s = embedIBANRe.ReplaceAllStringFunc(s, func(m string) string {
+			if ValidIBANTr(m) {
+				return maskFor(KindIBAN, m, '*')
+			}
+			return m
+		})
+	}
+	s = embedDigitsRe.ReplaceAllStringFunc(s, func(m string) string {
+		switch {
+		case len(m) == 11 && e.allowed(KindTC) && ValidTC(m):
+			return maskFor(KindTC, m, '*')
+		case len(m) >= 13 && len(m) <= 19 && e.allowed(KindCard) && ValidLuhn(m):
+			return maskFor(KindCard, m, '*')
+		}
+		return m
+	})
+	return s
+}
+
 // MaskStyled tip-farkında maskeler. numericSafe true ise (kolon int/bigint/numeric)
 // maske rakamla ('0') yapılır → maskeli değer geçerli bir sayı olarak kalır ve
 // istemci sürücüsü type-casting hatası vermez. Aksi halde '*' kullanılır.
