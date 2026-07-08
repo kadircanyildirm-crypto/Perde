@@ -34,10 +34,12 @@ type MaskFunc func(column, value string) (string, bool)
 type phase int
 
 const (
-	phaseAuth       phase = iota // handshake/auth — aynen geç
-	phaseIdle                    // komut fazı, yanıtlar arası
-	phaseColumnDefs              // kolon tanımları okunuyor
-	phaseRows                    // sonuç satırları okunuyor
+	phaseAuth        phase = iota // handshake/auth — aynen geç
+	phaseIdle                     // komut fazı, yanıtlar arası
+	phaseColumnDefs               // kolon tanımları okunuyor
+	phaseRowsFirst                // sonuç setinin İLK satır-fazı paketi (klasik ara-EOF ayrımı)
+	phaseRows                     // sonuç satırları okunuyor
+	phasePrepareDefs              // COM_STMT_PREPARE yanıtı: param+kolon tanımları atlanıyor (H3)
 )
 
 // Processor bir bağlantının Server->Client yönünü işler: paketleri çerçeveler,
@@ -54,6 +56,12 @@ type Processor struct {
 	// bozulmasın diye maskelenmez, aynen geçirilir.
 	BinaryNext *atomic.Bool
 
+	// PrepareNext client tarafından set edilir: bir sonraki sunucu yanıtı bir
+	// COM_STMT_PREPARE yanıtı mı (H3)? Öyleyse yanıt, sonuç seti DEĞİL param+kolon
+	// TANIMLARIDIR; bunlar sonuç seti sanılıp durum makinesini kaydırmasın diye
+	// atlanır.
+	PrepareNext *atomic.Bool
+
 	// G-02: Strict true ise binary sonuç setleri (maskelenemeyen) geçirilmez,
 	// bağlantı kapatılır. OnFailOpen, binary satır geçişinde çağrılır (gözlem).
 	Strict     bool
@@ -61,6 +69,7 @@ type Processor struct {
 
 	ph              phase
 	colsRemaining   int
+	defsRemaining   int // H3: PREPARE yanıtında atlanacak tanım paketi sayısı
 	cols            []string
 	colTypes        []byte // kolon tiplerini binary çözümü için saklar
 	binaryRS        bool   // içinde bulunulan sonuç seti binary mi
@@ -155,6 +164,21 @@ func (p *Processor) process(pkt []byte) {
 		}
 
 	case phaseIdle:
+		// H3: bir sonraki yanıt COM_STMT_PREPARE yanıtıysa -> sonuç seti DEĞİL,
+		// param+kolon tanımlarıdır; kaydırmayı önlemek için özel ele al.
+		if p.PrepareNext != nil && p.PrepareNext.Load() {
+			p.PrepareNext.Store(false)
+			// COM_STMT_PREPARE_OK: 0x00 stmt_id(4) num_cols(2) num_params(2) ...
+			if len(body) >= 9 && b0 == 0x00 {
+				numCols := int(body[5]) | int(body[6])<<8
+				numParams := int(body[7]) | int(body[8])<<8
+				p.defsRemaining = numCols + numParams
+				if p.defsRemaining > 0 {
+					p.ph = phasePrepareDefs
+				}
+			}
+			break // yanıt aynen geçer (metadata, maskeleme yok)
+		}
 		// Yanıt başlangıcı. OK/LOCAL-INFILE/EOF/ERR -> tek paket, Idle kal.
 		// Aksi halde lenenc kolon sayısı -> sonuç seti başlıyor.
 		switch b0 {
@@ -170,6 +194,16 @@ func (p *Processor) process(pkt []byte) {
 			}
 		}
 
+	case phasePrepareDefs:
+		// H3: PREPARE yanıtının param-def ve kolon-def paketlerini atla (metadata,
+		// maskeleme yok). Ara EOF paketleri (klasik protokol, 0xFE/5 byte) sayılmaz.
+		if !(b0 == 0xfe && len(body) == 5) {
+			p.defsRemaining--
+		}
+		if p.defsRemaining <= 0 {
+			p.ph = phaseIdle
+		}
+
 	case phaseColumnDefs:
 		name, mtype, ok := parseColumnDef(body)
 		if ok {
@@ -182,27 +216,54 @@ func (p *Processor) process(pkt []byte) {
 		}
 		p.colsRemaining--
 		if p.colsRemaining <= 0 {
+			p.ph = phaseRowsFirst
+		}
+
+	case phaseRowsFirst:
+		// Sonuç setinin ilk satır-fazı paketi. Klasik protokolde (deprecate_eof
+		// KAPALI) kolon-def'lerden sonra bir ara EOF (0xFE/5 byte) gelir; onu
+		// tüketip satırları bekleriz (M5). deprecate_eof'ta ise sıfır-satırlı sonuç
+		// setinin sonlandırıcı OK'i (0xFE, ≥7 byte) burada biter (M6).
+		switch {
+		case b0 == 0xff: // ERR
+			p.ph = phaseIdle
+			p.binaryRS = false
+		case b0 == 0xfe && len(body) == 5: // klasik ara EOF -> satırları bekle
+			p.ph = phaseRows
+		case b0 == 0xfe && len(body) < 0xffffff: // deprecate_eof: sıfır-satır sonlandırıcı
+			p.ph = phaseIdle
+			p.binaryRS = false
+		default: // ilk gerçek satır
+			p.processRow(body)
 			p.ph = phaseRows
 		}
 
 	case phaseRows:
-		// deprecate_eof modunda sonuç seti 0xFE (uzunluk<9) OK/EOF ile biter.
-		// Satırın ilk byte'ı 0xFE olamaz (lenenc olarak 8-byte demek olurdu),
-		// yani 0xFE (kısa) = bitiş. ERR(0xff) de bitirir.
-		if (b0 == 0xfe && len(body) < 9) || b0 == 0xff {
+		// Sonuç seti sonu: 0xFE başlıklı OK/EOF (tam-paket olmayan; session-state
+		// taşıyan ≥9-byte OK dahil, M6) veya ERR(0xff). Satırın ilk byte'ı 0xFE
+		// olamaz (lenenc 8-byte demek olurdu -> tek pakete sığmaz).
+		if (b0 == 0xfe && len(body) < 0xffffff) || b0 == 0xff {
 			p.ph = phaseIdle
 			p.binaryRS = false
-		} else if !p.binaryRS {
-			p.maskRow(body) // sadece text satırları maskele
 		} else {
-			if !p.maskBinaryRow(body) {
-				if p.OnFailOpen != nil {
-					p.OnFailOpen()
-				}
-				if p.Strict {
-					p.strictViolation = true
-				}
-			}
+			p.processRow(body)
+		}
+	}
+}
+
+// processRow bir sonuç satırını (text ya da binary) maskeler ve fail-open/strict
+// sinyalini yönetir.
+func (p *Processor) processRow(body []byte) {
+	if !p.binaryRS {
+		p.maskRow(body) // text satır
+		return
+	}
+	if !p.maskBinaryRow(body) { // binary satır maskelenemedi -> fail-open
+		if p.OnFailOpen != nil {
+			p.OnFailOpen()
+		}
+		if p.Strict {
+			p.strictViolation = true
 		}
 	}
 }
@@ -318,7 +379,7 @@ func readLenenc(b []byte) (uint64, int, bool) {
 // izleyip prepared-statement (binary) sonuç seti beklendiğinde binaryNext'i
 // işaretler. Böylece sunucu tarafındaki Processor, binary satırları text sanıp
 // bozmaz — onları maskelemeden geçirir.
-func WatchClient(dst io.Writer, src io.Reader, binaryNext *atomic.Bool) (int64, error) {
+func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext *atomic.Bool) (int64, error) {
 	var pending []byte
 	tmp := make([]byte, 32*1024)
 	var total int64
@@ -329,7 +390,7 @@ func WatchClient(dst io.Writer, src io.Reader, binaryNext *atomic.Bool) (int64, 
 				return total, werr
 			}
 			total += int64(n)
-			pending = scanCommands(append(pending, tmp[:n]...), binaryNext)
+			pending = scanCommands(append(pending, tmp[:n]...), binaryNext, prepareNext)
 		}
 		if rerr != nil {
 			if rerr == io.EOF {
@@ -342,7 +403,7 @@ func WatchClient(dst io.Writer, src io.Reader, binaryNext *atomic.Bool) (int64, 
 
 // scanCommands tamamlanan client paketlerini gezer; komut fazı paketlerinde
 // (sıra no 0) komut byte'ına göre binaryNext'i günceller. Kalan kısmi tamponu döndürür.
-func scanCommands(buf []byte, binaryNext *atomic.Bool) []byte {
+func scanCommands(buf []byte, binaryNext, prepareNext *atomic.Bool) []byte {
 	for {
 		if len(buf) < 4 {
 			return buf
@@ -359,6 +420,10 @@ func scanCommands(buf []byte, binaryNext *atomic.Bool) []byte {
 			switch buf[4] {
 			case 0x03: // COM_QUERY -> text sonuç seti
 				binaryNext.Store(false)
+			case 0x16: // COM_STMT_PREPARE -> yanıt param+kolon tanımlarıdır (H3)
+				if prepareNext != nil {
+					prepareNext.Store(true)
+				}
 			case 0x17: // COM_STMT_EXECUTE -> binary sonuç seti
 				binaryNext.Store(true)
 			}

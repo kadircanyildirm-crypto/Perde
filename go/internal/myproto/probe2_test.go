@@ -125,6 +125,133 @@ func TestBinaryNumericNoValueScanFalsePositive(t *testing.T) {
 	}
 }
 
+// H3: TAM prepared-statement akışı — COM_STMT_PREPARE yanıtı (PREPARE_OK +
+// param-def + kolon-def) durum makinesini KAYDIRMAMALI; ardından gelen
+// COM_STMT_EXECUTE binary sonuç seti doğru maskelenmelidir. (Eski test PREPARE
+// fazını atlayıp binaryNext'i elle set ediyordu — bu kör noktayı kapatır.)
+func TestPrepareFlowThenExecuteMasks(t *testing.T) {
+	var bn, pn atomic.Bool
+	var out bytes.Buffer
+	p := &Processor{
+		Out: &out,
+		Mask: func(col, val string) (string, bool) {
+			if col == "tc_kimlik" {
+				return strings.Repeat("*", len(val)), true
+			}
+			return val, false
+		},
+		BinaryNext:  &bn,
+		PrepareNext: &pn,
+		ph:          phaseIdle,
+	}
+
+	// 1) İstemci COM_STMT_PREPARE gönderdi.
+	pn.Store(true)
+	// 2) Sunucu PREPARE yanıtı: PREPARE_OK(cols=1,params=1) + 1 param-def + 1 kolon-def.
+	prepOK := []byte{0x00, 0x01, 0, 0, 0, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00}
+	var prep []byte
+	prep = append(prep, myPkt(1, prepOK)...)
+	prep = append(prep, myPkt(2, colDef("param"))...)     // atlanır
+	prep = append(prep, myPkt(3, colDef("tc_kimlik"))...) // atlanır
+	if err := p.Feed(prep); err != nil {
+		t.Fatal(err)
+	}
+	if p.ph != phaseIdle {
+		t.Fatalf("PREPARE sonrası phase=%d; phaseIdle bekleniyordu (DESYNC!)", p.ph)
+	}
+
+	// 3) İstemci COM_STMT_EXECUTE -> binary sonuç seti.
+	bn.Store(true)
+	var rs []byte
+	rs = append(rs, myPkt(1, []byte{0x01})...)                 // 1 kolon
+	rs = append(rs, myPkt(2, fullColDef("tc_kimlik", 253))...) // VAR_STRING
+	binRow := []byte{0x00, 0x00, 0x0b}
+	binRow = append(binRow, "10000000146"...)
+	rs = append(rs, myPkt(3, binRow)...)
+	rs = append(rs, myPkt(4, []byte{0xfe, 0, 0, 2, 0, 0, 0})...)
+	out.Reset()
+	if err := p.Feed(rs); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Flush()
+
+	if bytes.Contains(out.Bytes(), []byte("10000000146")) {
+		t.Error("SIZINTI: PREPARE+EXECUTE akışında TC maskelenmedi (desync)")
+	}
+	if !bytes.Contains(out.Bytes(), []byte("***********")) {
+		t.Error("maskeli TC yok")
+	}
+}
+
+// M6: session-state-tracking ile sonuç setini sonlandıran ≥9-byte OK paketi
+// bitiş olarak tanınmalı; sonraki sorgunun sonuç seti hâlâ doğru maskelenmeli.
+func TestSessionStateOKTerminator(t *testing.T) {
+	var out bytes.Buffer
+	p := &Processor{
+		Out: &out,
+		Mask: func(col, val string) (string, bool) {
+			if col == "phone" {
+				return strings.Repeat("*", len(val)), true
+			}
+			return val, false
+		},
+		ph: phaseIdle,
+	}
+	build := func(seq0 byte) []byte {
+		var s []byte
+		s = append(s, myPkt(seq0, []byte{0x01})...)
+		s = append(s, myPkt(seq0+1, colDef("phone"))...)
+		s = append(s, myPkt(seq0+2, lenencStr("5551234567"))...)
+		// terminator: 0xFE başlıklı, session-state taşıyan 13-byte OK (≥9)
+		s = append(s, myPkt(seq0+3, []byte{0xfe, 0, 0, 0x02, 0, 0, 0, 0x01, 0x05, 0x04, 0x03, 0x02, 0x01})...)
+		return s
+	}
+	stream := append(build(1), build(1)...) // iki ardışık sonuç seti
+	if err := p.Feed(stream); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Flush()
+	if bytes.Contains(out.Bytes(), []byte("5551234567")) {
+		t.Error("SIZINTI: session-state OK sonrası ikinci sonuç seti maskelenmedi (desync)")
+	}
+	if p.ph != phaseIdle {
+		t.Errorf("son phase=%d; phaseIdle bekleniyordu", p.ph)
+	}
+}
+
+// M5: klasik protokol (deprecate_eof KAPALI) — kolon-def'lerden sonra ara EOF(5)
+// gelir; framer onu tüketip satırları maskelemeli.
+func TestClassicProtocolIntermediateEOF(t *testing.T) {
+	var out bytes.Buffer
+	p := &Processor{
+		Out: &out,
+		Mask: func(col, val string) (string, bool) {
+			if col == "phone" {
+				return strings.Repeat("*", len(val)), true
+			}
+			return val, false
+		},
+		ph: phaseIdle,
+	}
+	eof5 := []byte{0xfe, 0x00, 0x00, 0x00, 0x00} // klasik EOF, tam 5 byte
+	var s []byte
+	s = append(s, myPkt(1, []byte{0x01})...)            // 1 kolon
+	s = append(s, myPkt(2, colDef("phone"))...)         // kolon-def
+	s = append(s, myPkt(3, eof5)...)                    // ARA EOF (klasik)
+	s = append(s, myPkt(4, lenencStr("5551234567"))...) // satır
+	s = append(s, myPkt(5, eof5)...)                    // sonlandırıcı EOF
+	if err := p.Feed(s); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Flush()
+	if bytes.Contains(out.Bytes(), []byte("5551234567")) {
+		t.Error("SIZINTI: klasik protokolde satır maskelenmedi (ara EOF desync)")
+	}
+	if !bytes.Contains(out.Bytes(), []byte("**********")) {
+		t.Error("maskeli telefon yok")
+	}
+}
+
 // PROBE: binary satırda KARIŞIK tipler (int + string PII + datetime) doğru
 // gezilip yalnız string PII maskeleniyor mu, diğer tipler ve toplam uzunluk
 // bozulmuyor mu? maskBinaryRow'un sayısal/tarih dallarını zorlar (%47 -> daha).

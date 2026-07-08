@@ -418,9 +418,10 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 	} else {
 		eng = pol.EngineForUser("")
 	}
-	var binaryNext atomic.Bool // sadece MySQL: sonraki sonuç seti binary mi?
+	var binaryNext atomic.Bool  // sadece MySQL: sonraki sonuç seti binary mi?
+	var prepareNext atomic.Bool // sadece MySQL: sonraki yanıt COM_STMT_PREPARE mi (H3)?
 	onFailOpen := func() { met.OnFailOpen() }
-	proc := newProcessor(proto, client, eng, onRow, &binaryNext, onFailOpen, met)
+	proc := newProcessor(proto, client, eng, onRow, &binaryNext, &prepareNext, onFailOpen, met)
 
 	// H9: kurulum bitti — el-sıkışma deadline'ını kaldır (veri fazı idleTimeout'a
 	// veya sınırsıza döner; uzun sorgular kesilmez).
@@ -450,7 +451,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		defer wg.Done()
 		defer guard("client→db")
 		if proto == "mysql" {
-			c2s, _ = myproto.WatchClient(server, client, &binaryNext)
+			c2s, _ = myproto.WatchClient(server, client, &binaryNext, &prepareNext)
 		} else {
 			c2s, _ = io.Copy(server, client)
 		}
@@ -472,7 +473,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
-	onRow func(cols []string, vals []string, maskedCount int), binaryNext *atomic.Bool,
+	onRow func(cols []string, vals []string, maskedCount int), binaryNext, prepareNext *atomic.Bool,
 	onFailOpen func(), met *metrics.Metrics) streamProc {
 
 	switch proto {
@@ -485,7 +486,7 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 			}
 			return m, ok
 		}
-		return &myproto.Processor{Out: out, Mask: mysqlMask, OnRow: onRow, BinaryNext: binaryNext, Strict: strict, OnFailOpen: onFailOpen}
+		return &myproto.Processor{Out: out, Mask: mysqlMask, OnRow: onRow, BinaryNext: binaryNext, PrepareNext: prepareNext, Strict: strict, OnFailOpen: onFailOpen}
 	case "mongo": // PoC: BSON string alanlarını maskeler (hep metin -> tip-güvenli)
 		mongoMask := func(col, val string) (string, bool) {
 			m, ok, k := eng.MaskStyledK(col, val, false)

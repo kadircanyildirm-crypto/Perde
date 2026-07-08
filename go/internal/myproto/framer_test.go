@@ -250,14 +250,19 @@ func TestBinaryMalformedRowFailOpen(t *testing.T) {
 }
 
 func TestScanCommands(t *testing.T) {
-	var bn atomic.Bool
-	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), &bn) // COM_STMT_EXECUTE
+	var bn, pn atomic.Bool
+	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), &bn, &pn) // COM_STMT_EXECUTE
 	if !bn.Load() {
 		t.Error("COM_STMT_EXECUTE binary'yi işaretlemeliydi")
 	}
-	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), &bn) // COM_QUERY
+	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), &bn, &pn) // COM_QUERY
 	if bn.Load() {
 		t.Error("COM_QUERY text'e dönmeliydi")
+	}
+	// H3: COM_STMT_PREPARE (0x16) prepareNext'i işaretlemeli.
+	scanCommands(myPkt(0, []byte{0x16, 'S', 'E', 'L'}), &bn, &pn)
+	if !pn.Load() {
+		t.Error("COM_STMT_PREPARE prepareNext'i işaretlemeliydi")
 	}
 }
 
