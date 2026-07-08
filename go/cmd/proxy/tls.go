@@ -6,9 +6,36 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync/atomic"
 
 	"verikalkani/internal/certs"
 )
+
+// currentCert, dinleyici (client-facing) TLS sertifikasının atomik işaretçisidir.
+// M10: hot-reload (SIGHUP / POST /reload) ile yenilenir; GetCertificate callback'i
+// her el-sıkışmada buradan okur -> sertifika rotasyonu için yeniden başlatma gerekmez.
+var currentCert atomic.Pointer[tls.Certificate]
+
+// reloadCert dosyadan PEM sertifika+anahtar yükleyip atomik işaretçiye koyar (M10).
+func reloadCert(certPath, keyPath string) error {
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return err
+	}
+	currentCert.Store(&cert)
+	return nil
+}
+
+// tlsConfigReloadable, sertifikayı her el-sıkışmada atomik işaretçiden okuyan
+// (canlı-yenilenebilir) bir Config döndürür.
+func tlsConfigReloadable() *tls.Config {
+	return &tls.Config{
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return currentCert.Load(), nil
+		},
+		MinVersion: tls.VersionTLS12,
+	}
+}
 
 // PostgreSQL SSLRequest / GSSENCRequest sihirli kodları (protocol.h).
 const pgSSLRequestCode = 80877103
@@ -50,7 +77,8 @@ func selfSignedTLS() (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
+	currentCert.Store(&cert)
+	return tlsConfigReloadable(), nil
 }
 
 // upgradeUpstreamTLS, PostgreSQL upstream bağlantısını TLS'e yükseltir (G-08:
@@ -81,19 +109,22 @@ func upgradeUpstreamTLS(conn net.Conn, serverName string, insecure bool) (net.Co
 	return tlsConn, nil
 }
 
-// loadTLS, dosyadan PEM sertifika + anahtar yükler (üretim sertifika yönetimi).
+// loadTLS, dosyadan PEM sertifika + anahtar yükler ve canlı-yenilenebilir bir
+// Config döndürür (M10: hot-reload için GetCertificate + atomik işaretçi).
 func loadTLS(certPath, keyPath string) (*tls.Config, error) {
-	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
-	if err != nil {
+	if err := reloadCert(certPath, keyPath); err != nil {
 		return nil, err
 	}
-	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
+	return tlsConfigReloadable(), nil
 }
 
+var errTLSRequired = fmt.Errorf("VK_TLS_REQUIRE: düz-metin bağlantı reddedildi (TLS zorunlu)")
+
 // maybeUpgradeTLS, PostgreSQL SSLRequest'i ele alır. İstemci SSLRequest gönderdiyse
-// 'S' (SSL destekleniyor) yanıtı verir ve bağlantıyı TLS'e yükseltir. Aksi halde
-// okunan baytları geri koyup düz bağlantıyı döndürür (geriye dönük uyumluluk).
-func maybeUpgradeTLS(client net.Conn, cfg *tls.Config) (net.Conn, error) {
+// 'S' (SSL destekleniyor) yanıtı verir ve bağlantıyı TLS'e yükseltir. Aksi halde:
+// require=true ise bağlantıyı REDDEDER (M10: downgrade önleme), değilse okunan
+// baytları geri koyup düz bağlantıyı döndürür (geriye dönük uyumluluk).
+func maybeUpgradeTLS(client net.Conn, cfg *tls.Config, require bool) (net.Conn, error) {
 	hdr := make([]byte, 8)
 	if _, err := io.ReadFull(client, hdr); err != nil {
 		return client, err
@@ -109,6 +140,10 @@ func maybeUpgradeTLS(client net.Conn, cfg *tls.Config) (net.Conn, error) {
 			return client, err
 		}
 		return tlsConn, nil
+	}
+	if require {
+		// M10: TLS zorunlu — düz StartupMessage ile downgrade'e izin verme.
+		return client, errTLSRequired
 	}
 	// SSLRequest değil -> okunan 8 baytı geri koy.
 	return &prefixConn{Conn: client, prefix: hdr}, nil

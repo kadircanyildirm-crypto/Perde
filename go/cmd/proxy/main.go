@@ -66,29 +66,38 @@ var upstreamInsecure = os.Getenv("VK_UPSTREAM_TLS_INSECURE") != ""
 // strict true ise maskelenemeyen (fail-open) veride bağlantı kapatılır (G-02).
 var strict = os.Getenv("VK_STRICT") != ""
 
+// tlsRequire true ise (VK_TLS_REQUIRE) TLS modunda düz-metin (SSLRequest'siz)
+// bağlantılar reddedilir — downgrade önleme (M10).
+var tlsRequire = os.Getenv("VK_TLS_REQUIRE") != ""
+
 // currentPolicy hot-reload için atomik politika işaretçisidir (kullanıcı→rol→motor).
 // SIGHUP veya POST /reload ile yeniden yüklenir; yeni bağlantılar yeni politikayı
 // kullanır (zero-downtime). Yükleme hatasında eski politika korunur.
 var currentPolicy atomic.Pointer[engine.Policy]
 
 func reloadEngine() {
-	cfgPath := os.Getenv("VK_CONFIG")
-	if cfgPath == "" {
-		log.Printf("↻ yeniden yükleme atlandı (VK_CONFIG yok)")
-		return
+	// Maskeleme politikasını yenile (varsa).
+	if cfgPath := os.Getenv("VK_CONFIG"); cfgPath != "" {
+		if c, err := engine.LoadConfig(cfgPath); err != nil {
+			log.Printf("↻ config yükleme hatası (eski korunuyor): %v", err)
+		} else if pol, err := c.Policy(os.Getenv("VK_ROLE")); err != nil {
+			log.Printf("↻ politika hatası (eski korunuyor): %v", err)
+		} else {
+			currentPolicy.Store(pol)
+			log.Printf("↻ config yeniden yüklendi: %s", cfgPath)
+		}
 	}
-	c, err := engine.LoadConfig(cfgPath)
-	if err != nil {
-		log.Printf("↻ config yükleme hatası (eski korunuyor): %v", err)
-		return
+	// M10: TLS sertifikasını da yenile (dosya-tabanlıysa) — zero-downtime rotation.
+	if os.Getenv("VK_TLS") != "" {
+		cp, kp := os.Getenv("VK_TLS_CERT"), os.Getenv("VK_TLS_KEY")
+		if cp != "" && kp != "" {
+			if err := reloadCert(cp, kp); err != nil {
+				log.Printf("↻ sertifika yükleme hatası (eski korunuyor): %v", err)
+			} else {
+				log.Printf("↻ TLS sertifikası yenilendi: %s", cp)
+			}
+		}
 	}
-	pol, err := c.Policy(os.Getenv("VK_ROLE"))
-	if err != nil {
-		log.Printf("↻ politika hatası (eski korunuyor): %v", err)
-		return
-	}
-	currentPolicy.Store(pol)
-	log.Printf("↻ config yeniden yüklendi: %s", cfgPath)
 }
 
 func envInt(key string, def int) int {
@@ -338,7 +347,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 	// PostgreSQL + TLS: SSLRequest'i karşıla, gerekirse bağlantıyı TLS'e yükselt.
 	// Yükseltme sonrası akış çözülmüş (decrypted) olur; maskeleme normal işler.
 	if tlsCfg != nil && proto == "postgres" {
-		up, err := maybeUpgradeTLS(client, tlsCfg)
+		up, err := maybeUpgradeTLS(client, tlsCfg, tlsRequire)
 		if err != nil {
 			log.Printf("✗ TLS/SSLRequest hatası (%s): %v", peer, err)
 			return
