@@ -23,6 +23,18 @@ use tokio::net::{TcpListener, TcpStream};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // H1: Rust veri düzlemi YALNIZ PostgreSQL adaptörünü içerir. MySQL/MongoDB
+    // önüne yanlışlıkla konursa paketler tanınmaz ve tüm sonuç seti MASKESİZ
+    // sızardı (fail-open). Bu sessiz sızıntıyı önlemek için PG-dışı VK_PROTO'da
+    // BAŞLAMAYI REDDET (fail-closed) — Go proxy'sine yönlendir.
+    let proto = env::var("VK_PROTO").unwrap_or_else(|_| "postgres".to_string());
+    if proto != "postgres" {
+        eprintln!("✗ Rust veri düzlemi yalnız PostgreSQL destekler (VK_PROTO={proto}).");
+        eprintln!("  MySQL/MongoDB maskelemesi için Go proxy'sini kullanın:");
+        eprintln!("  VK_PROTO={proto} ./verikalkani (go/cmd/proxy)");
+        std::process::exit(1);
+    }
+
     let listen = env::var("VK_LISTEN").unwrap_or_else(|_| "127.0.0.1:6432".to_string());
     let upstream = env::var("VK_UPSTREAM").unwrap_or_else(|_| "127.0.0.1:5432".to_string());
 
