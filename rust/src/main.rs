@@ -158,7 +158,8 @@ async fn pipe_mask(
     engine: &Engine,
     ext: Arc<Mutex<ExtState>>,
 ) -> std::io::Result<u64> {
-    let mut proc = Processor::new(engine).with_ext(ext);
+    let strict = std::env::var("VK_STRICT").is_ok();
+    let mut proc = Processor::new(engine).with_ext(ext).with_strict(strict);
     let mut buf = vec![0u8; 32 * 1024];
     let mut total = 0u64;
     loop {
@@ -177,5 +178,15 @@ async fn pipe_mask(
         }
     }
     dst.shutdown().await.ok();
+    // B-2/B-3: gözlemlenebilirlik. Go tarafında bunlar Prometheus sayaçlarıdır
+    // (verikalkani_fail_open_total / _degraded_rows_total); Rust veri düzleminde
+    // metrik sunucusu olmadığından en azından bağlantı kapanışında loglanır ki
+    // "maskeleme atlandı mı" sorusu Rust'ta da kör kalmasın.
+    if proc.fail_open > 0 || proc.degraded > 0 {
+        eprintln!(
+            "⚠  maskeleme uyarısı: fail_open={} degraded={} (bu bağlantıda bazı hücreler metin gibi maskelenemedi / kolon bağlamı çözülemedi)",
+            proc.fail_open, proc.degraded
+        );
+    }
     Ok(total)
 }

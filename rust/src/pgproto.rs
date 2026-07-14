@@ -35,6 +35,9 @@ pub struct Processor<'a> {
     pub degraded: u64,
     /// C4: metin gibi maskelenemeyen (binary, metin-dışı tip) PII hücresi sayısı.
     pub fail_open: u64,
+    /// B-2 (Go `Strict`/VK_STRICT paritesi): true ise maskelenemeyen (fail-open) bir
+    /// hücre görülünce o mesaj İLETİLMEDEN bağlantı kapatılır (sızıntı yerine kesme).
+    pub strict: bool,
 }
 
 /// H11: PostgreSQL sayısal tip OID'leri (Go `numericOIDs` paritesi). Bu tiplerde
@@ -231,6 +234,7 @@ impl<'a> Processor<'a> {
             ext: None,
             degraded: 0,
             fail_open: 0,
+            strict: false,
         }
     }
 
@@ -238,6 +242,12 @@ impl<'a> Processor<'a> {
     /// paylaşılır).
     pub fn with_ext(mut self, ext: Arc<Mutex<ExtState>>) -> Self {
         self.ext = Some(ext);
+        self
+    }
+
+    /// B-2: strict (fail-closed) modu (VK_STRICT).
+    pub fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
         self
     }
 
@@ -273,7 +283,17 @@ impl<'a> Processor<'a> {
                 break; // kısmi mesaj
             }
             let mut msg = rem[..total].to_vec();
+            let before = self.fail_open;
             self.process(&mut msg);
+            // B-2: strict modda bir hücre maskelenemedi (fail_open arttı) -> bu mesajı
+            // İLETME (out'a ekleme) ve bağlantıyı kapat (Go strict paritesi).
+            if self.strict && self.fail_open > before {
+                self.buf.drain(..consumed);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "pgproto: strict — maskelenemeyen hücre, bağlantı kapatıldı",
+                ));
+            }
             out.extend_from_slice(&msg);
             consumed += total;
         }

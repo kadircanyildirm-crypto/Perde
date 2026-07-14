@@ -166,8 +166,13 @@ impl ExtState {
                 }
                 let length = u32::from_be_bytes([rem[0], rem[1], rem[2], rem[3]]) as usize;
                 if length < 8 || length > MAX_MSG_LEN as usize {
+                    // B-4: anlamsız startup uzunluğu (ör. istemci-TLS ClientHello'nun
+                    // ilk baytları). İzlemeyi bırak AMA startup_done'ı işaretle:
+                    // aksi halde startup fazında kalıcı takılıp her satırda gereksiz
+                    // degraded'a düşerdik. Tümüyle bırakınca değer-taraması yine korur.
                     self.pending.clear();
-                    return buf.len(); // anlamsız -> izlemeyi bırak
+                    self.startup_done = true;
+                    return buf.len();
                 }
                 if rem.len() < length {
                     return off;
@@ -255,7 +260,10 @@ impl ExtState {
 
     fn push(&mut self, kind: OpKind, name: String, portal: Option<Arc<PortalInfo>>) {
         if self.pending.len() >= MAX_PENDING {
-            self.pending.clear(); // anlamsız birikme -> izlemeyi sıfırla
+            // B-6: kapasiteyi de bırak (yeni VecDeque) — clear() kapasiteyi korurdu,
+            // bir tepeden sonra bağlantı ömrü boyunca ~4096 girdilik tampon tutulurdu
+            // (Go `= nil` paritesi).
+            self.pending = VecDeque::new(); // anlamsız birikme -> izlemeyi sıfırla
             return;
         }
         self.pending.push_back(PendingOp { kind, name, portal });

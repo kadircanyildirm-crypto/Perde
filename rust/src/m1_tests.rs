@@ -694,6 +694,34 @@ fn m1_degraded_binary_unmaskable_signals_fail_open() {
     );
 }
 
+/// B-2: strict modda maskelenemeyen (fail-open) hücre -> feed Err (bağlantı kapanır),
+/// mesaj İLETİLMEZ (Go strict/VK_STRICT paritesi).
+#[test]
+fn b2_strict_fail_closed() {
+    let engine = Engine::new();
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+    let mut p = Processor::new(&engine)
+        .with_ext(ext.clone())
+        .with_strict(true);
+    feed_fe(&ext, &[fe_startup()]);
+
+    // Describe yok + binary bind + maskelenemeyen ham içerik.
+    feed_fe(
+        &ext,
+        &[
+            fe_parse("s1", "select x"),
+            fe_bind("", "s1", &[1]),
+            fe_execute(""),
+            fe_sync(),
+        ],
+    );
+    let err = p.feed(&be_data_row(&[&[0u8, 1, 2, 3]]));
+    assert!(
+        err.is_err(),
+        "strict: maskelenemeyen hücre feed Err döndürmeliydi"
+    );
+}
+
 /// Close('S') statement önbelleğini geçersizleştirir; bayat kolon kullanılmamalı.
 #[test]
 fn m1_close_invalidates_cache() {

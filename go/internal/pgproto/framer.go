@@ -331,12 +331,16 @@ func (p *Processor) maskErrorFields(body []byte) {
 // parseRowDescription kolon adlarını çıkarır ve (M1) izleyiciye bildirir.
 func (p *Processor) parseRowDescription(body []byte) {
 	cols, types, formats, ok := parseRowDesc(body)
-	p.lastFormats = formats // C4: her yeni sonuç seti için tazele
 	if !ok {
-		return // bozuk RowDescription: kolonları güncelleme (fail-open)
+		// A-D1: bozuk RowDescription -> HİÇBİR alanı güncelleme. Eskiden lastFormats
+		// KISMİ diziyle yazılırken lastCols/colTypes bayat (uzun) kalıyordu; sonraki
+		// basit-sorgu satırında kolon↔format uzunluk uyumsuzluğu doğuyordu. Üçünü de
+		// atomik tut: ya hepsi güncel ya hiçbiri (fail-open).
+		return
 	}
 	p.lastCols = cols
 	p.colTypes = types
+	p.lastFormats = formats // C4: her yeni sonuç seti için tazele
 
 	// M1: Describe('S') yanıtındaki format kodları YANILTICIDIR — gerçek format
 	// Bind'da belirlenir, Describe anında bilinmediğinden sunucu hep 0 (text)
@@ -468,8 +472,10 @@ func (p *Processor) maskDataRow(body []byte, cols []string, types []uint32, form
 			vals = append(vals, "NULL")
 			continue
 		}
-		// G-16: negatif (NULL olmayan) veya taşan uzunluk -> güvenli çık (panik önleme).
-		if l < 0 || off+int(l) > len(body) {
+		// G-16 / A-D2: negatif veya taşan uzunluk -> güvenli çık (panik önleme).
+		// int64 karşılaştırma 32-bit platformda `off+int(l)` sarmasını önler (l int32
+		// olduğundan 32-bit int'te toplam negatife taşıp sınır kontrolünü atlayabilirdi).
+		if l < 0 || int64(off)+int64(l) > int64(len(body)) {
 			return
 		}
 		cell := body[off : off+int(l)] // mesajın içindeki değer byte'ları

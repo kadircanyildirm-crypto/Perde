@@ -276,7 +276,8 @@ func (e *ExtState) onBind(body []byte) {
 		if l == -1 { // NULL
 			continue
 		}
-		if l < 0 || off+int(l) > len(body) {
+		// A-D2: int64 karşılaştırma 32-bit'te off+int(l) sarmasını önler.
+		if l < 0 || int64(off)+int64(l) > int64(len(body)) {
 			return
 		}
 		off += int(l)

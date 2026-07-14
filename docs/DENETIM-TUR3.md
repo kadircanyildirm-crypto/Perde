@@ -78,6 +78,25 @@ Denetçi kapsamları: (A) Go M1/pgproto, (B) Rust M1/pgproto, (C) PII motoru
 
 ---
 
+## KAPATILDI — Denetim #23–#26 (ORTA + DÜŞÜK)
+
+| Grup | Kodlar | Durum |
+|------|--------|-------|
+| Motor (#23) | C-MC (biçimli TC), C-MD (IBAN tab/NBSP), C-ME (kart IIN) | ✅ Go+Rust |
+| Çekirdek/TLS/CI (#24) | E-HB (slowloris timeout), E-HC (/reload token), E-HD (user_roles doğrulama), E-HF (ActiveConns defer) | ✅ |
+| — E-HE (CI SHA pinleme) | | ⏳ online manuel adım (ci.yml'e belgelendi) |
+| MySQL/Mongo (#25) | D-2 (COM_CHANGE_USER), D-4 (64MB tampon), D-5 (Mongo section/CRC) | ✅ |
+| — D-3 (pipelining bayrak) | | ⏳ gelecek iş (kuyruk gerektirir, nadir; L4 kısmi koruma) |
+| Go-M1 kalan (#26) | A-D1 (lastFormats atomik), A-D2 (32-bit taşma) | ✅ |
+| — A-O1/A-O2 | | Y2 + H2/M4 ile zaten kapsanıyor (sızıntı değil) |
+| Rust gözlem (#26) | B-2 (strict + fail_open log), B-3 (degraded log), B-4 (startup takılma), B-6 (kapasite) | ✅ |
+
+**Not (Rust e2e):** Denetim #23–#26'daki Rust değişiklikleri 29 birim testiyle
+doğrulandı (clippy/fmt temiz, derleme başarılı). Rust proxy'nin uçtan uca çalıştırması
+bu turda Windows Defender'ın yeni derlenen `verikalkani.exe`'yi karantinaya alması
+nedeniyle yapılamadı (ortam sorunu; Go e2e tam geçti, Rust e2e önceki turlarda —
+Denetim #22 — aynı binary ile geçmişti).
+
 ## Not: kapsam sınırları
 
 - Değişmez kural #5 (PII sessizce sızmamalı) ihlalleri **YÜKSEK** sayıldı.
