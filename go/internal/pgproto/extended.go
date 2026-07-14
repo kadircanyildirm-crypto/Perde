@@ -110,7 +110,11 @@ func WatchClient(dst io.Writer, src io.Reader, ext *ExtState) (int64, error) {
 		n, rerr := src.Read(tmp)
 		if n > 0 {
 			if ext != nil {
-				pending = ext.scanFrontend(append(pending, tmp[:n]...)) // önce durum
+				// Önce durum. Tampon YERİNDE sıkıştırılır (kuyruk dilimine yeniden
+				// atama yerine copy): kapasite korunur, okuma başına tahsis olmaz.
+				pending = append(pending, tmp[:n]...)
+				consumed := ext.scanFrontend(pending)
+				pending = pending[:copy(pending, pending[consumed:])]
 			}
 			if _, werr := dst.Write(tmp[:n]); werr != nil { // sonra şeffaf iletim
 				return total, werr
@@ -126,24 +130,27 @@ func WatchClient(dst io.Writer, src io.Reader, ext *ExtState) (int64, error) {
 	}
 }
 
-// scanFrontend tamamlanan istemci mesajlarını işler, kalan kısmi tamponu döndürür.
+// scanFrontend tamamlanan istemci mesajlarını işler ve TÜKETİLEN byte sayısını
+// döndürür (çağıran tamponu yerinde sıkıştırır → tahsis olmaz).
 // Frontend mesaj formatı backend ile aynı: | tip(1) | uzunluk(4, kendisi dahil) | gövde |
-func (e *ExtState) scanFrontend(buf []byte) []byte {
+func (e *ExtState) scanFrontend(buf []byte) int {
+	off := 0
 	for {
-		if len(buf) < 5 {
-			return buf
+		rem := buf[off:]
+		if len(rem) < 5 {
+			return off
 		}
-		length := binary.BigEndian.Uint32(buf[1:5])
+		length := binary.BigEndian.Uint32(rem[1:5])
 		if length < 4 || length > maxMsgLen { // anlamsız -> izlemeyi bırak (degraded, güvenli)
 			e.reset()
-			return nil
+			return len(buf)
 		}
 		total := 1 + int(length)
-		if len(buf) < total {
-			return buf
+		if len(rem) < total {
+			return off
 		}
-		e.onFrontend(buf[0], buf[5:total])
-		buf = buf[total:]
+		e.onFrontend(rem[0], rem[5:total])
+		off += total
 	}
 }
 
