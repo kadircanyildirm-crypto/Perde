@@ -67,7 +67,13 @@ func (e *Engine) scanValue(v string) Kind {
 		return KindIBAN
 	case ValidEmail(v):
 		return KindEmail
-	case isBareNumeric(v) && ValidLuhn(v):
+	case isBareNumeric(v) && ValidTC(onlyDigits(v)):
+		// C-MC: biçimli TC (`100 00000146`, `100-00000-146`) — ayraçlı ama sade sayı.
+		// Checksum çok güçlü olduğundan yanlış-pozitif ~0; H6 için isBareNumeric şartı.
+		return KindTC
+	case isBareNumeric(v) && ValidLuhn(v) && looksLikeCardIIN(v):
+		// C-ME: yalnız bilinen kart IIN öneki (3-6). Luhn-geçen sipariş/hesap no'ları
+		// (1,2,7,8,9 ile başlayan) kart sanılıp bozulmaz.
 		return KindCard
 	case isBareNumeric(v) && LooksPhoneTR(v):
 		// Değerin TAMAMI sade bir telefon numarası ise maskele. Aşırı-maskeleme
@@ -113,7 +119,7 @@ func (e *Engine) ScanText(s string) string {
 		switch {
 		case len(m) == 11 && e.allowed(KindTC) && ValidTC(m):
 			return maskFor(KindTC, m, '*')
-		case len(m) >= 13 && len(m) <= 19 && e.allowed(KindCard) && ValidLuhn(m):
+		case len(m) >= 13 && len(m) <= 19 && e.allowed(KindCard) && ValidLuhn(m) && looksLikeCardIIN(m):
 			return maskFor(KindCard, m, '*')
 		}
 		return m

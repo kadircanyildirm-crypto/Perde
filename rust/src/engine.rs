@@ -164,8 +164,8 @@ fn classify_embedded(token: &str) -> Option<Kind> {
         if token.len() == 11 && valid_tc(token) {
             return Some(Kind::Tc);
         }
-        if (13..=19).contains(&token.len()) && valid_luhn(token) {
-            return Some(Kind::Card);
+        if (13..=19).contains(&token.len()) && valid_luhn(token) && looks_like_card_iin(token) {
+            return Some(Kind::Card); // C-ME: kart IIN öneki şartı
         }
     }
     None
@@ -184,7 +184,12 @@ fn scan_value(v: &str) -> Option<Kind> {
         Some(Kind::Iban)
     } else if valid_email(v) {
         Some(Kind::Email)
-    } else if is_bare_numeric(v) && valid_luhn(v) {
+    } else if is_bare_numeric(v) && valid_tc(&only_digits(v)) {
+        // C-MC: biçimli TC (`100 00000146`) — ayraçlı ama sade sayı (checksum güçlü).
+        Some(Kind::Tc)
+    } else if is_bare_numeric(v) && valid_luhn(v) && looks_like_card_iin(v) {
+        // C-ME: yalnız bilinen kart IIN öneki (3-6). Luhn-geçen sipariş/hesap no'ları
+        // (1,2,7,8,9 ile başlayan) kart sanılıp bozulmaz.
         Some(Kind::Card)
     } else if is_bare_numeric(v) && looks_phone_tr(v) {
         // H6: değerin TAMAMI sade bir telefon ise maskele; serbest metindeki
@@ -193,6 +198,13 @@ fn scan_value(v: &str) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// C-ME: Luhn-geçen bir sayının GERÇEKTEN kart olma olasılığını artırır. Gerçek
+/// kartlar bilinen IIN ile başlar: 3 (Amex/Diners/JCB), 4 (Visa), 5 (Mastercard),
+/// 6 (Discover/UnionPay). Rastgele sipariş/hesap no'ları (1,2,7,8,9) kart sayılmaz.
+fn looks_like_card_iin(s: &str) -> bool {
+    matches!(only_digits(s).bytes().next(), Some(b'3'..=b'6'))
 }
 
 /// H6: değer yalnızca rakam ve sayı-ayraçlarından mı oluşuyor (harf yok)?
@@ -526,6 +538,29 @@ mod tests {
             None
         );
         assert_eq!(e.mask("aciklama", "Musteri 10000000146 kayitli"), None);
+    }
+
+    // C-MC: biçimli TC değer taramasında yakalanmalı; C-ME: IIN'siz Luhn-sayısı değil.
+    #[test]
+    fn formatted_tc_and_card_iin() {
+        let e = Engine::new();
+        // C-MC: ayraçlı TC
+        assert!(
+            e.mask("x", "100 00000146").is_some(),
+            "biçimli TC yakalanmalı"
+        );
+        assert!(e.mask("x", "100-00000-146").is_some());
+        // C-ME: Luhn geçen ama IIN yok (1 ile başlar) -> kart değil
+        assert!(valid_luhn("1234567890123452"), "ön koşul");
+        assert_eq!(
+            e.mask("siparis", "1234567890123452"),
+            None,
+            "C-ME: sipariş no bozulmamalı"
+        );
+        // gerçek kartlar (3-6) yakalanmalı
+        for c in ["4111111111111111", "5500005555555559", "340000000000009"] {
+            assert!(e.mask("x", c).is_some(), "gerçek kart: {c}");
+        }
     }
 
     // C-HB: numeric_safe kolonda gömülü tarama atlanmalı.

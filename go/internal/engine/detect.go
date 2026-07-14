@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // onlyDigits sadece rakamları döndürür (boşluk, tire vb. atılır).
@@ -99,6 +100,17 @@ func ValidLuhn(s string) bool {
 	return sum%10 == 0
 }
 
+// looksLikeCardIIN, değer-taramasında (kolon adı kuralı YOKken) Luhn-geçen bir
+// sayının GERÇEKTEN kart olma olasılığını artırır (C-ME). Gerçek kartlar bilinen
+// bir IIN (Issuer Identification Number) ile başlar: 3 (Amex/Diners/JCB), 4 (Visa),
+// 5 (Mastercard), 6 (Discover/UnionPay). Rastgele sipariş/hesap numaraları (1,2,7,8,9
+// ile başlayan) tesadüfen Luhn'dan geçse de kart sayılmaz → meşru sayısal veri
+// sessizce bozulmaz. Kolon-adı kuralı olan kart kolonları bu kontrolden ETKİLENMEZ.
+func looksLikeCardIIN(s string) bool {
+	d := onlyDigits(s)
+	return len(d) > 0 && d[0] >= '3' && d[0] <= '6'
+}
+
 var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$`)
 
 // Gömülü (metin İÇİNDE) PII taraması için çapasız kalıplar (H8/M2). Adaylar
@@ -113,8 +125,16 @@ func ValidEmail(s string) bool {
 }
 
 // ValidIBANTr bir TR IBAN'ını doğrular (26 karakter, TR ön eki, mod-97 == 1).
+// C-MD: TÜM unicode boşlukları (ASCII boşluk, tab, NBSP...) süzer — kopyala-yapıştır
+// verilerde NBSP/tab ayraçlı IBAN gerçekçidir ve eskiden yalnız ASCII boşluk
+// süzülüp bu IBAN'lar kaçıyordu (Rust `is_whitespace` paritesi).
 func ValidIBANTr(s string) bool {
-	s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
+	s = strings.ToUpper(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s))
 	if len(s) != 26 || s[0] != 'T' || s[1] != 'R' {
 		return false
 	}
