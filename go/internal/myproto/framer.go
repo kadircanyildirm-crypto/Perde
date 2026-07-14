@@ -69,6 +69,13 @@ type Processor struct {
 	// Tam cursor maskeleme gelecek iştir (kolonları cursor-açan EXECUTE'tan taşımak).
 	FetchNext *atomic.Bool
 
+	// ReAuthNext client tarafından set edilir: bir sonraki yanıt akış-ortası yeniden
+	// kimlik doğrulama mı (COM_CHANGE_USER, D-2)? Öyleyse sunucu auth-switch (0xFE) +
+	// AuthMoreData (0x01) + OK/ERR döndürür; bunlar sonuç seti sanılırsa (0x01 →
+	// "1 kolonlu set") durum makinesi kayar ve SONRAKİ gerçek sorgu maskelenemez.
+	// Bayrak set edilince Processor auth fazına döner (0x00/0xff'e kadar bekler).
+	ReAuthNext *atomic.Bool
+
 	// G-02: Strict true ise binary sonuç setleri (maskelenemeyen) geçirilmez,
 	// bağlantı kapatılır. OnFailOpen, binary satır geçişinde çağrılır (gözlem).
 	Strict     bool
@@ -171,6 +178,14 @@ func (p *Processor) process(pkt []byte) {
 		}
 
 	case phaseIdle:
+		// D-2: COM_CHANGE_USER sonrası yeniden-auth başladı. Sunucu auth-switch/
+		// AuthMoreData/OK/ERR döndürür; bunları sonuç seti sanmamak için auth fazına
+		// dön (phaseAuth 0x00/0xff'e kadar ara paketleri güvenle geçirir).
+		if p.ReAuthNext != nil && p.ReAuthNext.Load() {
+			p.ReAuthNext.Store(false)
+			p.ph = phaseAuth
+			break
+		}
 		// D-1: COM_STMT_FETCH (server-side cursor) yanıtı. Kolon-sayısı öneki YOKtur;
 		// doğrudan binary satırlar + sonlandırıcı EOF/OK/ERR gelir. Durum makinesi bu
 		// satırları güvenle çerçeveleyip maskeleyemediğinden, her satır için fail-open
@@ -405,8 +420,9 @@ func readLenenc(b []byte) (uint64, int, bool) {
 // izleyip prepared-statement (binary) sonuç seti beklendiğinde binaryNext'i
 // işaretler. Böylece sunucu tarafındaki Processor, binary satırları text sanıp
 // bozmaz — onları maskelemeden geçirir.
-func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext, fetchNext *atomic.Bool) (int64, error) {
+func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext, fetchNext, reAuthNext *atomic.Bool) (int64, error) {
 	var pending []byte
+	var skip int64 // D-4: atlanacak büyük-paket gövde byte'ı
 	tmp := make([]byte, 32*1024)
 	var total int64
 	for {
@@ -416,7 +432,7 @@ func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext, fetchNex
 				return total, werr
 			}
 			total += int64(n)
-			pending = scanCommands(append(pending, tmp[:n]...), binaryNext, prepareNext, fetchNext)
+			pending, skip = scanCommands(append(pending, tmp[:n]...), skip, binaryNext, prepareNext, fetchNext, reAuthNext)
 		}
 		if rerr != nil {
 			if rerr == io.EOF {
@@ -428,21 +444,34 @@ func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext, fetchNex
 }
 
 // scanCommands tamamlanan client paketlerini gezer; komut fazı paketlerinde
-// (sıra no 0) komut byte'ına göre binaryNext'i günceller. Kalan kısmi tamponu döndürür.
-func scanCommands(buf []byte, binaryNext, prepareNext, fetchNext *atomic.Bool) []byte {
+// (sıra no 0) komut byte'ına göre bayrakları günceller. Kalan kısmi tamponu ve
+// atlanacak byte sayısını (skip) döndürür.
+//
+// D-4: yalnız komut byte'ı (buf[4]) gerektiğinden, büyük komut paketlerinin (INSERT/
+// LOAD DATA, 64MB'a kadar) TAMAMI biriktirilmez — komut işlendikten sonra gövdenin
+// kalanı `skip` ile atlanır (bellek DoS önleme). Çağıran skip'i sonraki çağrıya taşır.
+func scanCommands(buf []byte, skip int64, binaryNext, prepareNext, fetchNext, reAuthNext *atomic.Bool) ([]byte, int64) {
+	// Önceki paketten kalan gövde byte'larını at.
+	if skip > 0 {
+		if int64(len(buf)) <= skip {
+			return nil, skip - int64(len(buf))
+		}
+		buf = buf[skip:]
+		skip = 0
+	}
 	for {
 		if len(buf) < 4 {
-			return buf
+			return buf, 0
 		}
 		plen := int(buf[0]) | int(buf[1])<<8 | int(buf[2])<<16
 		total := 4 + plen
 		if plen > 64<<20 {
-			return nil // anlamsız -> tamponu at
-		}
-		if len(buf) < total {
-			return buf
+			return nil, 0 // anlamsız -> tamponu at
 		}
 		if buf[3] == 0 && plen >= 1 { // komut fazı: sıra no 0, gövdenin ilk byte'ı komut
+			if len(buf) < 5 {
+				return buf, 0 // komut byte'ını (buf[4]) bekle
+			}
 			switch buf[4] {
 			case 0x17: // COM_STMT_EXECUTE -> binary sonuç seti
 				binaryNext.Store(true)
@@ -450,6 +479,11 @@ func scanCommands(buf []byte, binaryNext, prepareNext, fetchNext *atomic.Bool) [
 				if fetchNext != nil {
 					fetchNext.Store(true)
 				}
+			case 0x11: // COM_CHANGE_USER -> akış-ortası yeniden auth (D-2)
+				if reAuthNext != nil {
+					reAuthNext.Store(true)
+				}
+				binaryNext.Store(false)
 			case 0x16: // COM_STMT_PREPARE -> yanıt param+kolon tanımlarıdır (H3)
 				if prepareNext != nil {
 					prepareNext.Store(true)
@@ -460,6 +494,10 @@ func scanCommands(buf []byte, binaryNext, prepareNext, fetchNext *atomic.Bool) [
 				// gelen sonuç seti binary'dir; başka komut geldiğinde bayrak düşer.
 				binaryNext.Store(false)
 			}
+		}
+		// Paketi atla; tam gelmediyse kalanı skip'e devret (D-4: biriktirme).
+		if len(buf) < total {
+			return nil, int64(total - len(buf))
 		}
 		buf = buf[total:]
 	}

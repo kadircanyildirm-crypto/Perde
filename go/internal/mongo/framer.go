@@ -140,30 +140,39 @@ func (p *Processor) process(msg []byte) bool {
 		end = len(msg) - 4
 	}
 	off := 20 // header(16) + flagBits(4)
-	// Not: mesaj OP_MSG olarak TANINDI; aşağıdaki erken çıkışlar en-iyi-çaba
-	// gezinmenin sınırına ulaşınca olur (bozuk section) ve true döner — bunlar
-	// bilinmeyen-opcode baypası DEĞİLdir, o yüzden fail-open sinyali verilmez.
+	// D-5: section gezinmesi bir bozuk/bilinmeyen (kind≥2) section'a ÇARPARSA, o
+	// noktadan sonraki dokümanlarda PII kalmış olabilir. Eskiden `return true` ile
+	// sessizce geçiliyordu (sinyalsiz sızıntı). Artık fail-open SİNYALİ verilir
+	// (ok=false → çağıran gözler, strict'te kapatır). CRC ise HER durumda yeniden
+	// hesaplanır: erken çıkışta bile önceki section'lar maskelenmiş olabileceğinden,
+	// güncellenmezse mesaj CRC-geçersiz iletilir ve istemci düşürür (erişilebilirlik).
+	ok := true
 	for off < end {
 		kind := msg[off]
 		off++
+		done := false
 		switch kind {
 		case 0: // tek BSON doküman
 			if off+4 > end {
-				return true
+				ok, done = false, true
+				break
 			}
 			dlen := int(binary.LittleEndian.Uint32(msg[off : off+4]))
 			if dlen < 5 || off+dlen > end {
-				return true
+				ok, done = false, true
+				break
 			}
 			p.maskDoc(msg[off : off+dlen])
 			off += dlen
 		case 1: // doküman dizisi: size(4) + cstring id + docs...
 			if off+4 > end {
-				return true
+				ok, done = false, true
+				break
 			}
 			size := int(binary.LittleEndian.Uint32(msg[off : off+4]))
 			if size < 5 || off+size > end {
-				return true
+				ok, done = false, true
+				break
 			}
 			inner := msg[off+4 : off+size]
 			if z := bytes.IndexByte(inner, 0); z >= 0 {
@@ -171,14 +180,17 @@ func (p *Processor) process(msg []byte) bool {
 			}
 			off += size
 		default:
-			return true // bilinmeyen bölüm -> güvenli dur
+			ok, done = false, true // bilinmeyen bölüm -> fail-open sinyali
+		}
+		if done {
+			break
 		}
 	}
 	if checksum && end == len(msg)-4 {
 		crc := crc32.Checksum(msg[:end], castagnoli)
 		binary.LittleEndian.PutUint32(msg[end:], crc)
 	}
-	return true
+	return ok
 }
 
 // maskDocSeq ardışık BSON dokümanlarını gezer.

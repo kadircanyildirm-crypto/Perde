@@ -250,24 +250,94 @@ func TestBinaryMalformedRowFailOpen(t *testing.T) {
 }
 
 func TestScanCommands(t *testing.T) {
-	var bn, pn, fn atomic.Bool
-	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), &bn, &pn, &fn) // COM_STMT_EXECUTE
+	var bn, pn, fn, ra atomic.Bool
+	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), 0, &bn, &pn, &fn, &ra) // COM_STMT_EXECUTE
 	if !bn.Load() {
 		t.Error("COM_STMT_EXECUTE binary'yi işaretlemeliydi")
 	}
-	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), &bn, &pn, &fn) // COM_QUERY
+	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), 0, &bn, &pn, &fn, &ra) // COM_QUERY
 	if bn.Load() {
 		t.Error("COM_QUERY text'e dönmeliydi")
 	}
 	// H3: COM_STMT_PREPARE (0x16) prepareNext'i işaretlemeli.
-	scanCommands(myPkt(0, []byte{0x16, 'S', 'E', 'L'}), &bn, &pn, &fn)
+	scanCommands(myPkt(0, []byte{0x16, 'S', 'E', 'L'}), 0, &bn, &pn, &fn, &ra)
 	if !pn.Load() {
 		t.Error("COM_STMT_PREPARE prepareNext'i işaretlemeliydi")
 	}
 	// D-1: COM_STMT_FETCH (0x1c) fetchNext'i işaretlemeli.
-	scanCommands(myPkt(0, []byte{0x1c, 1, 2, 3, 4}), &bn, &pn, &fn)
+	scanCommands(myPkt(0, []byte{0x1c, 1, 2, 3, 4}), 0, &bn, &pn, &fn, &ra)
 	if !fn.Load() {
 		t.Error("COM_STMT_FETCH fetchNext'i işaretlemeliydi")
+	}
+	// D-2: COM_CHANGE_USER (0x11) reAuthNext'i işaretlemeli.
+	scanCommands(myPkt(0, []byte{0x11, 'u', 's', 'r'}), 0, &bn, &pn, &fn, &ra)
+	if !ra.Load() {
+		t.Error("COM_CHANGE_USER reAuthNext'i işaretlemeliydi")
+	}
+}
+
+// D-4: büyük komut paketi (>32K) TAM biriktirilmemeli — komut işlenir, gövde skip
+// ile atlanır. Bellek DoS önleme.
+func TestScanCommandsSkipsLargeBody(t *testing.T) {
+	var bn, pn, fn, ra atomic.Bool
+	// 100KB'lık bir COM_QUERY (LOAD DATA/INSERT benzeri). plen = 1 + 100000.
+	big := make([]byte, 1+100000)
+	big[0] = 0x03 // COM_QUERY
+	pkt := myPkt(0, big)
+
+	// İlk 5KB'ı besle (komut byte'ı içerir ama paket tam değil).
+	rest, skip := scanCommands(pkt[:5000], 0, &bn, &pn, &fn, &ra)
+	if len(rest) != 0 {
+		t.Errorf("büyük paket biriktirildi (%d byte) — skip kullanılmalıydı", len(rest))
+	}
+	if skip <= 0 {
+		t.Error("kalan gövde için skip>0 olmalıydı")
+	}
+	// Kalan byte'ları besle; skip tükendiğinde temiz dönmeli.
+	rest2, skip2 := scanCommands(pkt[5000:], skip, &bn, &pn, &fn, &ra)
+	if len(rest2) != 0 || skip2 != 0 {
+		t.Errorf("skip sonrası temiz olmalıydı (rest=%d, skip=%d)", len(rest2), skip2)
+	}
+}
+
+// D-2: COM_CHANGE_USER sonrası yeniden-auth paketleri (auth-switch 0xFE, AuthMoreData
+// 0x01) sonuç seti sanılıp durum makinesi kaymamalı; sonraki gerçek sorgu maskelenmeli.
+func TestChangeUserResync(t *testing.T) {
+	var out bytes.Buffer
+	var ra atomic.Bool
+	ra.Store(true) // COM_CHANGE_USER gönderildi
+	p := &Processor{
+		Out: &out,
+		Mask: func(col, val string) (string, bool) {
+			if col == "tc_kimlik" {
+				return strings.Repeat("*", len(val)), true
+			}
+			return val, false
+		},
+		ReAuthNext: &ra,
+		ph:         phaseIdle,
+	}
+
+	// Yeniden-auth yanıtları: auth-switch (0xFE) + AuthMoreData (0x01) + OK (0x00).
+	_ = p.Feed(myPkt(1, []byte{0xfe, 'm', 'y', 's', 'q', 'l', '_', 'n', 'a', 't', 'i', 'v', 'e', 0}))
+	_ = p.Feed(myPkt(2, []byte{0x01, 0xaa, 0xbb}))    // AuthMoreData — sonuç seti SANILMAMALI
+	_ = p.Feed(myPkt(3, []byte{0x00, 0, 0, 2, 0, 0})) // OK -> phaseIdle
+
+	// Şimdi gerçek bir sorgu: kolon sayısı + tanım + satır + EOF.
+	out.Reset()
+	var stream []byte
+	stream = append(stream, myPkt(1, []byte{0x01})...) // 1 kolon
+	stream = append(stream, myPkt(2, colDef("tc_kimlik"))...)
+	stream = append(stream, myPkt(3, lenencStr("10000000146"))...)
+	stream = append(stream, myPkt(4, []byte{0xfe, 0, 0, 2, 0, 0, 0})...)
+	_ = p.Feed(stream)
+	_ = p.Flush()
+
+	if bytes.Contains(out.Bytes(), []byte("10000000146")) {
+		t.Error("D-2: COM_CHANGE_USER sonrası desync — sonraki sorgunun TC'si maskelenmedi (sızıntı)")
+	}
+	if !bytes.Contains(out.Bytes(), []byte("***********")) {
+		t.Error("D-2: yeniden-auth sonrası maskeleme çalışmalıydı")
 	}
 }
 
