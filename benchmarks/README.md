@@ -30,7 +30,7 @@ Stop-Process -Id $go.Id -Force
 Remove-Item Env:\VK_QUIET
 
 # 3) Rust proxy
-$rust = Start-Process "rust\target\release\verikalkani.exe" -Passthru -WindowStyle Hidden
+$rust = Start-Process "rust\target\release\perde.exe" -Passthru -WindowStyle Hidden
 Start-Sleep -Seconds 1
 $env:VK_TARGET = "127.0.0.1:6432"; & $bench
 Stop-Process -Id $rust.Id -Force

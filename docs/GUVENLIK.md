@@ -1,4 +1,4 @@
-# VeriKalkanı — Güvenlik Değerlendirme Raporu
+# Perde — Güvenlik Değerlendirme Raporu
 
 > Tarih: 2026-07-07 · Kapsam: proxy (Go + Rust), adaptörler, motor, metrik paneli,
 > TLS, container/dağıtım. · **Durum: TÜM BULGULAR GİDERİLDİ** (Aşama 1-5 tamam;
@@ -13,7 +13,7 @@ Bu rapor iki soruyu ayırır:
 ## 1. Tehdit Modeli ve Güven Sınırları
 
 ```
-[İstemci/Uygulama] ──①── [VeriKalkanı Proxy] ──②── [Veritabanı]
+[İstemci/Uygulama] ──①── [Perde Proxy] ──②── [Veritabanı]
         │                        │
         └── ③ metrik paneli ─────┘
 ```

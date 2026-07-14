@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"verikalkani/internal/certs"
+	"perde/internal/certs"
 )
 
 // M10: reloadCert dosyadan sertifika yükleyip atomik işaretçiye koymalı; sonraki

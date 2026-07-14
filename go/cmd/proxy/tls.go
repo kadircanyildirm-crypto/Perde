@@ -8,7 +8,7 @@ import (
 	"net"
 	"sync/atomic"
 
-	"verikalkani/internal/certs"
+	"perde/internal/certs"
 )
 
 // currentCert, dinleyici (client-facing) TLS sertifikasının atomik işaretçisidir.

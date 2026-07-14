@@ -1,4 +1,4 @@
-module verikalkani
+module perde
 
 go 1.26
 

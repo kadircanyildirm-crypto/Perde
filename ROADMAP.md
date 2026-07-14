@@ -1,9 +1,9 @@
-# VeriKalkanı — Şeffaf L7 Veritabanı PII Maskeleme Proxy'si
+# Perde — Şeffaf L7 Veritabanı PII Maskeleme Proxy'si
 ### Eksiksiz Proje Yol Haritası · Go + Rust Karşılaştırmalı
 
 > **Tek cümlelik tanım:** Uygulama ile client-server veritabanları arasına şeffaf biçimde oturan; veritabanından dönen sonuç setlerindeki hassas verileri (TC Kimlik, kredi kartı, telefon, e-posta, IBAN) gerçek zamanlı tespit edip maskeleyen; protokolden bağımsız, eklenti (adaptör) mimarili bir L7 proxy — **hem Go hem Rust'ta uygulanıp performansı karşılaştırılır.**
 
-> **Kod adı:** `VeriKalkanı` (geçici)
+> **Kod adı:** `Perde` (geçici)
 
 ---
 
@@ -14,7 +14,7 @@ Uygulama, veritabanına doğrudan bağlandığını sanır. Aslında proxy'mize 
 
 ```
 ┌────────────┐      ┌──────────────────────┐      ┌────────────┐
-│ Uygulama   │─────▶│   VeriKalkanı Proxy   │─────▶│ Veritabanı │
+│ Uygulama   │─────▶│   Perde Proxy   │─────▶│ Veritabanı │
 │ (Backend)  │◀─────│  (maskeleme burada)   │◀─────│ (PG/MySQL) │
 └────────────┘      └──────────────────────┘      └────────────┘
    "555*******"          maskeler                  "5551234567"
@@ -186,7 +186,7 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 ## 4. Dizin Yapısı
 
 ```
-verikalkani/
+perde/
 ├── rust/                     # Rust implementasyonu (veri düzlemi)
 │   ├── Cargo.toml
 │   └── src/

@@ -1,6 +1,8 @@
-# VeriKalkanı 🛡️
+# Perde 🎭
 
 **Şeffaf L7 Veritabanı PII Maskeleme Proxy'si** — Uygulama ile veritabanı arasına görünmez biçimde oturur; sonuç setlerindeki hassas verileri (TC Kimlik, kredi kartı, telefon, e-posta, IBAN) gerçek zamanlı maskeler. Uygulama açık veri çektiğini sanır, eline maskeli veri geçer.
+
+> *Perde:* uygulama ile veritabanı arasına çekilen bir **maskeleme perdesi** — hassas veriyi tam da sahnenin önünde, uygulamaya ulaşmadan gizler.
 
 > Go ve Rust'ta **karşılaştırmalı** geliştirilmiştir. Plan: [ROADMAP.md](./ROADMAP.md) · Rapor: [docs/RAPOR.md](./docs/RAPOR.md) · Benchmark: [benchmarks/results.md](./benchmarks/results.md) · Güvenlik: [docs/GUVENLIK.md](./docs/GUVENLIK.md)
 
@@ -78,7 +80,7 @@ VK_TLS=1 VK_TLS_CERT=cert.pem VK_TLS_KEY=key.pem ./go/bin/proxy.exe
 VK_TLS=1 ./go/bin/proxy.exe        # ya da kendinden imzalı (geliştirme)
 
 # Rust proxy (PostgreSQL veri düzlemi)
-./rust/target/release/verikalkani.exe
+./rust/target/release/perde.exe
 ```
 
 Test istemcileri: `cargo run --example faz1_test` (PG), `cargo run --example faz_tls` (PG+TLS), `go run ./cmd/mysqltest` (MySQL). Hepsi `VK_TARGET=host:port` ile hedeflenir.
@@ -95,7 +97,7 @@ Proxy `SIGINT`/`SIGTERM` (Ctrl+C, `docker stop`) ile **graceful** kapanır; aç�
 ## Mimari
 
 ```
-[Uygulama] → [VeriKalkanı Proxy] → [Veritabanı]
+[Uygulama] → [Perde Proxy] → [Veritabanı]
                   │
     ┌─────────────┴───────────────────┐
     │ Protokol Adaptörleri (PG / MySQL)│  ← DB'ye özgü (pgproto, myproto)

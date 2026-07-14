@@ -1,4 +1,4 @@
-# VeriKalkanı maskeleme konfigürasyonu (YAML)
+# Perde maskeleme konfigürasyonu (YAML)
 # Proxy'yi:  VK_CONFIG=shared/config.example.yaml [VK_ROLE=analyst] ./go/bin/proxy.exe
 #
 # column_rules: kolon adı -> PII türü (tc_kimlik, credit_card, phone, email, iban)

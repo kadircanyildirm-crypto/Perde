@@ -1,4 +1,4 @@
-# VeriKalkanı — Go vs Rust Benchmark Sonuçları
+# Perde — Go vs Rust Benchmark Sonuçları
 
 > Ölçüm tarihi: 2026-07-07 · Ortam: Windows 11, Docker Desktop (PostgreSQL 16 Linux VM'de)
 >

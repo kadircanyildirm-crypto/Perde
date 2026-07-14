@@ -1,4 +1,4 @@
-// VeriKalkanı — Şeffaf L7 Veritabanı Proxy'si (Go implementasyonu)
+// Perde — Şeffaf L7 Veritabanı Proxy'si (Go implementasyonu)
 //
 // FAZ 1: Şeffaf geçiş.
 // FAZ 2: db->client'ı protokole göre parse et.
@@ -29,11 +29,11 @@ import (
 	"syscall"
 	"time"
 
-	"verikalkani/internal/engine"
-	"verikalkani/internal/metrics"
-	"verikalkani/internal/mongo"
-	"verikalkani/internal/myproto"
-	"verikalkani/internal/pgproto"
+	"perde/internal/engine"
+	"perde/internal/metrics"
+	"perde/internal/mongo"
+	"perde/internal/myproto"
+	"perde/internal/pgproto"
 )
 
 // quiet true ise satır-başı loglama kapatılır (benchmark için adil ölçüm).
@@ -260,7 +260,7 @@ func main() {
 	}
 	defer ln.Close()
 
-	log.Printf("🛡️  VeriKalkanı (Go, %s) dinliyor: %s -> %s", proto, listenAddr, upstreamAddr)
+	log.Printf("🎭  Perde (Go, %s) dinliyor: %s -> %s", proto, listenAddr, upstreamAddr)
 	log.Printf("    PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)")
 
 	// Graceful shutdown: SIGINT/SIGTERM'de (Ctrl+C, docker stop) dinleyiciyi

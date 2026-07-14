@@ -93,7 +93,7 @@ Denetçi kapsamları: (A) Go M1/pgproto, (B) Rust M1/pgproto, (C) PII motoru
 
 **Not (Rust e2e):** Denetim #23–#26'daki Rust değişiklikleri 29 birim testiyle
 doğrulandı (clippy/fmt temiz, derleme başarılı). Rust proxy'nin uçtan uca çalıştırması
-bu turda Windows Defender'ın yeni derlenen `verikalkani.exe`'yi karantinaya alması
+bu turda Windows Defender'ın yeni derlenen `perde.exe`'yi karantinaya alması
 nedeniyle yapılamadı (ortam sorunu; Go e2e tam geçti, Rust e2e önceki turlarda —
 Denetim #22 — aynı binary ile geçmişti).
 

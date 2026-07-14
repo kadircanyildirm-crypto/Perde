@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: build image
-        run: docker build -t verikalkani-proxy:ci .
+        run: docker build -t perde-proxy:ci .
       # E-HE (tedarik-zinciri): Üçüncü-taraf action'lar değişebilir dal (@master)
       # yerine TAM COMMIT SHA'ya pinlenmeli (GitHub hardening kılavuzu). SHA pinlemesi
       # çevrimiçi bir adım gerektirir (gerçek commit SHA'sı); manuel olarak:
@@ -92,7 +92,7 @@ jobs:
       - name: Trivy imaj taraması (tedarik-zinciri — L9)
         uses: aquasecurity/trivy-action@master # TODO(E-HE): tam SHA'ya pinle
         with:
-          image-ref: verikalkani-proxy:ci
+          image-ref: perde-proxy:ci
           format: table
           exit-code: "0" # raporla ama CI'yı kırma (bilgilendirme)
           severity: HIGH,CRITICAL

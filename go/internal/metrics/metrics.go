@@ -146,23 +146,23 @@ func (m *Metrics) writeProm(w http.ResponseWriter) {
 	p := func(name, typ, help string, val interface{}) {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n%s %v\n", name, help, name, typ, name, val)
 	}
-	p("verikalkani_connections_total", "counter", "Toplam baglanti", s.Connections)
-	p("verikalkani_active_connections", "gauge", "Aktif baglanti", s.ActiveConns)
-	p("verikalkani_rows_seen_total", "counter", "Gorulen satir", s.RowsSeen)
-	p("verikalkani_rows_masked_total", "counter", "Maskelenen satir", s.RowsMasked)
-	p("verikalkani_values_masked_total", "counter", "Maskelenen deger", s.ValuesMasked)
-	p("verikalkani_fail_open_total", "counter", "Maskelenmeden gecen (fail-open)", s.FailOpen)
-	p("verikalkani_degraded_rows_total", "counter",
+	p("perde_connections_total", "counter", "Toplam baglanti", s.Connections)
+	p("perde_active_connections", "gauge", "Aktif baglanti", s.ActiveConns)
+	p("perde_rows_seen_total", "counter", "Gorulen satir", s.RowsSeen)
+	p("perde_rows_masked_total", "counter", "Maskelenen satir", s.RowsMasked)
+	p("perde_values_masked_total", "counter", "Maskelenen deger", s.ValuesMasked)
+	p("perde_fail_open_total", "counter", "Maskelenmeden gecen (fail-open)", s.FailOpen)
+	p("perde_degraded_rows_total", "counter",
 		"Kolon baglami cozulemeyen satir (yalniz deger taramasi)", s.Degraded)
-	p("verikalkani_bytes_to_client_total", "counter", "Istemciye byte", s.BytesToClient)
-	p("verikalkani_bytes_to_db_total", "counter", "DB'ye byte", s.BytesToDB)
-	fmt.Fprintf(w, "# HELP verikalkani_mask_seconds_total Toplam maskeleme isleme suresi\n"+
-		"# TYPE verikalkani_mask_seconds_total counter\nverikalkani_mask_seconds_total %f\n",
+	p("perde_bytes_to_client_total", "counter", "Istemciye byte", s.BytesToClient)
+	p("perde_bytes_to_db_total", "counter", "DB'ye byte", s.BytesToDB)
+	fmt.Fprintf(w, "# HELP perde_mask_seconds_total Toplam maskeleme isleme suresi\n"+
+		"# TYPE perde_mask_seconds_total counter\nperde_mask_seconds_total %f\n",
 		float64(m.ProcessNanos.Load())/1e9)
-	fmt.Fprintf(w, "# HELP verikalkani_masked_by_kind_total Ture gore maskeleme sayisi\n"+
-		"# TYPE verikalkani_masked_by_kind_total counter\n")
+	fmt.Fprintf(w, "# HELP perde_masked_by_kind_total Ture gore maskeleme sayisi\n"+
+		"# TYPE perde_masked_by_kind_total counter\n")
 	for _, k := range kindNames {
-		fmt.Fprintf(w, "verikalkani_masked_by_kind_total{kind=%q} %d\n", k, m.byKind[k].Load())
+		fmt.Fprintf(w, "perde_masked_by_kind_total{kind=%q} %d\n", k, m.byKind[k].Load())
 	}
 }
 
@@ -243,7 +243,7 @@ func authorized(r *http.Request, token string) bool {
 
 const dashboardHTML = `<!doctype html><html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VeriKalkanı — Canlı Panel</title>
+<title>Perde — Canlı Panel</title>
 <style>
  body{font-family:system-ui,Segoe UI,Roboto,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:2rem}
  h1{font-size:1.4rem;margin:0 0 .3rem} .sub{color:#94a3b8;margin-bottom:1.5rem;font-size:.9rem}
@@ -254,7 +254,7 @@ const dashboardHTML = `<!doctype html><html lang="tr"><head><meta charset="utf-8
  .mask{color:#34d399} .warn{color:#fbbf24} .act{color:#60a5fa}
  .foot{margin-top:1.5rem;color:#64748b;font-size:.8rem}
 </style></head><body>
-<h1>🛡️ VeriKalkanı — Canlı İzleme Paneli</h1>
+<h1>🎭 Perde — Canlı İzleme Paneli</h1>
 <div class="sub">Proxy trafiği ve maskeleme metrikleri · 1 sn'de bir güncellenir · Prometheus: <code>/metrics</code></div>
 <div class="grid" id="g"></div>
 <div class="foot" id="f">yükleniyor…</div>

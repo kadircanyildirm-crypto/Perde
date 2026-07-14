@@ -1,4 +1,4 @@
-// gencert — VeriKalkanı için kendinden imzalı TLS sertifika + anahtar üretir.
+// gencert — Perde için kendinden imzalı TLS sertifika + anahtar üretir.
 //
 // Kullanım:
 //
@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"verikalkani/internal/certs"
+	"perde/internal/certs"
 )
 
 func main() {

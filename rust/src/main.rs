@@ -1,4 +1,4 @@
-//! VeriKalkanı — Şeffaf L7 Veritabanı Proxy'si (Rust veri düzlemi)
+//! Perde — Şeffaf L7 Veritabanı Proxy'si (Rust veri düzlemi)
 //!
 //! FAZ 1: Şeffaf geçiş.
 //! FAZ 4: db->client yönünü PostgreSQL protokolüne göre parse edip DataRow
@@ -35,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if proto != "postgres" {
         eprintln!("✗ Rust veri düzlemi yalnız PostgreSQL destekler (VK_PROTO={proto}).");
         eprintln!("  MySQL/MongoDB maskelemesi için Go proxy'sini kullanın:");
-        eprintln!("  VK_PROTO={proto} ./verikalkani (go/cmd/proxy)");
+        eprintln!("  VK_PROTO={proto} ./perde (go/cmd/proxy)");
         std::process::exit(1);
     }
 
@@ -60,7 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine = Arc::new(Engine::new());
 
     let listener = TcpListener::bind(&listen).await?;
-    println!("🛡️  VeriKalkanı (Rust) dinliyor: {listen}  ->  {upstream}");
+    println!("🎭  Perde (Rust) dinliyor: {listen}  ->  {upstream}");
     println!("    FAZ 4: PII maskeleme AKTİF (TC · kart · telefon · e-posta · IBAN)");
 
     // Graceful shutdown: Ctrl+C'de yeni bağlantı almayı bırak (Go tarafıyla parite).
@@ -179,7 +179,7 @@ async fn pipe_mask(
     }
     dst.shutdown().await.ok();
     // B-2/B-3: gözlemlenebilirlik. Go tarafında bunlar Prometheus sayaçlarıdır
-    // (verikalkani_fail_open_total / _degraded_rows_total); Rust veri düzleminde
+    // (perde_fail_open_total / _degraded_rows_total); Rust veri düzleminde
     // metrik sunucusu olmadığından en azından bağlantı kapanışında loglanır ki
     // "maskeleme atlandı mı" sorusu Rust'ta da kör kalmasın.
     if proc.fail_open > 0 || proc.degraded > 0 {

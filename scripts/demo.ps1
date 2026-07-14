@@ -1,4 +1,4 @@
-# VeriKalkanı — Demo
+# Perde — Demo
 #
 # PostgreSQL ve MySQL için maskeleme ÖNCESİ (doğrudan DB) ve SONRASI (proxy)
 # karşılaştırmasını gösterir. Uygulama açık veri çektiğini sanır; proxy PII'yı
@@ -20,7 +20,7 @@ $goProxy   = Join-Path $root "go\bin\proxy.exe"
 function Section($t) { Write-Host "`n============================================================" -ForegroundColor Cyan; Write-Host "  $t" -ForegroundColor Cyan; Write-Host "============================================================" -ForegroundColor Cyan }
 function Sub($t)     { Write-Host "`n>>> $t" -ForegroundColor Yellow }
 
-Section "VeriKalkani Demo - Seffaf PII Maskeleme Proxy'si"
+Section "Perde Demo - Seffaf PII Maskeleme Proxy'si"
 Write-Host "Ayni veri; once dogrudan DB'den (acik), sonra proxy'den (maskeli)."
 
 # ---------------- PostgreSQL ----------------

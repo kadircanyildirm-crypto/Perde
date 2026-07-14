@@ -1,4 +1,4 @@
-# VeriKalkanı — geliştirme/test veritabanları + proxy
+# Perde — geliştirme/test veritabanları + proxy
 # Kullanım: docker compose up -d
 #
 # Güvenlik notları:
@@ -9,7 +9,7 @@
 services:
   postgres:
     image: postgres:16
-    container_name: verikalkani-postgres
+    container_name: perde-postgres
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-demo}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-demo}"
@@ -22,7 +22,7 @@ services:
 
   mysql:
     image: mysql:8.0
-    container_name: verikalkani-mysql
+    container_name: perde-mysql
     command: ["--default-authentication-plugin=mysql_native_password"]
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-root}"
@@ -39,7 +39,7 @@ services:
   # Başlatmak için: docker compose up -d proxy
   proxy:
     build: .
-    container_name: verikalkani-proxy
+    container_name: perde-proxy
     environment:
       VK_LISTEN: "0.0.0.0:6432"          # container içi; host'a yalnız 127.0.0.1 yayınlanır
       VK_UPSTREAM: "postgres:5432"

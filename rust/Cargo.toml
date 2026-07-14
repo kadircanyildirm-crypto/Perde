@@ -1,11 +1,11 @@
 [package]
-name = "verikalkani"
+name = "perde"
 version = "0.1.0"
 edition = "2021"
 description = "Şeffaf L7 veritabanı PII maskeleme proxy'si (Rust veri düzlemi)"
 
 [[bin]]
-name = "verikalkani"
+name = "perde"
 path = "src/main.rs"
 
 [dependencies]

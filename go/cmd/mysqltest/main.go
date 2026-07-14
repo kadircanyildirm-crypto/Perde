@@ -1,6 +1,6 @@
 // MySQL uçtan uca test istemcisi.
 //
-// Gerçek bir MySQL istemcisiyle (go-sql-driver) VeriKalkanı proxy'sine bağlanır,
+// Gerçek bir MySQL istemcisiyle (go-sql-driver) Perde proxy'sine bağlanır,
 // customers tablosunu çeker ve yazdırır. Proxy MySQL adaptörü doğru çalışıyorsa
 // hassas veriler maskeli gelir.
 //

@@ -1,4 +1,4 @@
-# VeriKalkanı: Şeffaf L7 Veritabanı PII Maskeleme Proxy'si
+# Perde: Şeffaf L7 Veritabanı PII Maskeleme Proxy'si
 ### Go ve Rust ile Karşılaştırmalı Bir Uygulama
 
 **Yazar:** Kadir Can Yıldırım
@@ -247,7 +247,7 @@ korunmuştur** — bulgu artık eşit işlevsellikle geçerlidir.
 
 ## 8. Dağıtım (Deployment)
 
-VeriKalkanı bağımsız olarak "host edilen" bir uygulama değil, bir **ağ aracısıdır**;
+Perde bağımsız olarak "host edilen" bir uygulama değil, bir **ağ aracısıdır**;
 uygulama ile veritabanının arasına yerleştirilir. Uygulamada gereken tek değişiklik,
 veritabanı **bağlantı adresinin proxy'ye çevrilmesidir** — kaynak kodda değişiklik
 gerekmez. Dolayısıyla "nerede çalışır" sorusunun yanıtı, akıştaki konumudur.
@@ -380,7 +380,7 @@ ise önbellekli bir PII kolonu maskesiz kalabilir.
 | Kod | Sorun | Düzeltme |
 |-----|-------|----------|
 | M1 | Önbellekli prepared statement → bayat kolon adları (yanlış kolon maskelenir / PII kaçar) | `pgproto.ExtState`: istemci tarafı `Parse/Bind/Describe/Execute` izleyicisi; kolonlar statement adına önbelleklenir, Execute edilen **portal zincirinden** çözülür |
-| M1-a | Çözülemeyen kolon bağlamında bayat veriye düşme | Bayat veri **kullanılmaz**; kolon adı boş geçilir → kolon-adı kuralları atlanır, checksum'lı PII değer taramasıyla yine maskelenir (*degraded*, `verikalkani_degraded_rows_total`) |
+| M1-a | Çözülemeyen kolon bağlamında bayat veriye düşme | Bayat veri **kullanılmaz**; kolon adı boş geçilir → kolon-adı kuralları atlanır, checksum'lı PII değer taramasıyla yine maskelenir (*degraded*, `perde_degraded_rows_total`) |
 | C4-a | **C4'ün kör noktası:** `Describe('S')` yanıtındaki format kodları **her zaman 0'dır** (gerçek format `Bind`'da belirlenir) → C4 kontrolü gerçek sürücülerde hiç tetiklenmiyordu | Yetkili kaynak `Bind`'ın sonuç format kodları; karar artık **kolon bazında** |
 | H2/M4-pg | Binary yolda sayısal PII kolonu sessizce sızıyor (MySQL'de kapatılmıştı, PG'de açıktı) | Sıfırlanabilir tamsayı tiplerinde hücre **sıfırlanır** (aynı genişlik, değer 0) |
 

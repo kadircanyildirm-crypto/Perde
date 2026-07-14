@@ -28,7 +28,7 @@ func GenerateSelfSigned() (certPEM, keyPEM []byte, err error) {
 	}
 	tmpl := x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "verikalkani-proxy"},
+		Subject:      pkix.Name{CommonName: "perde-proxy"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(90 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
