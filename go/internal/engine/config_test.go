@@ -114,3 +114,47 @@ default_role: analyst
 		t.Error("bilinmeyen rol hata vermeliydi")
 	}
 }
+
+// E-HD: user_roles tanımsız bir role işaret ederse Policy() FAIL-CLOSED reddetmeli
+// (sessiz fallback -> izin-verici default -> sızıntı önleme).
+func TestPolicyRejectsUnknownUserRole(t *testing.T) {
+	dir := t.TempDir()
+	yml := filepath.Join(dir, "cfg.yaml")
+	mustWrite(t, yml, `
+value_scan: true
+column_rules:
+  tc_kimlik: tc_kimlik
+roles:
+  analyst:
+    mask: [tc_kimlik]
+  admin:
+    mask: []
+default_role: admin
+user_roles:
+  alice: analyst
+  bob: analyt
+`) // "analyt" YAZIM HATASI — tanımsız rol
+
+	c, err := LoadConfig(yml)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if _, err := c.Policy("admin"); err == nil {
+		t.Error("E-HD: user_roles'taki tanımsız rol ('analyt') Policy()'de hata vermeliydi")
+	}
+
+	// Geçerli user_roles kabul edilmeli.
+	yml2 := filepath.Join(dir, "ok.yaml")
+	mustWrite(t, yml2, `
+column_rules: {tc_kimlik: tc_kimlik}
+roles:
+  analyst: {mask: [tc_kimlik]}
+  admin: {mask: []}
+default_role: admin
+user_roles: {alice: analyst}
+`)
+	c2, _ := LoadConfig(yml2)
+	if _, err := c2.Policy("admin"); err != nil {
+		t.Errorf("geçerli user_roles kabul edilmeliydi: %v", err)
+	}
+}

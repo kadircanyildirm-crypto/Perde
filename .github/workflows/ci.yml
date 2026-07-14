@@ -84,8 +84,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: build image
         run: docker build -t verikalkani-proxy:ci .
+      # E-HE (tedarik-zinciri): Üçüncü-taraf action'lar değişebilir dal (@master)
+      # yerine TAM COMMIT SHA'ya pinlenmeli (GitHub hardening kılavuzu). SHA pinlemesi
+      # çevrimiçi bir adım gerektirir (gerçek commit SHA'sı); manuel olarak:
+      #   gh api repos/aquasecurity/trivy-action/commits/0.24.0 --jq .sha
+      # ve `@master` -> `@<sha> # v0.24.0` ile değiştirin. Aynısı setup-go/checkout için.
       - name: Trivy imaj taraması (tedarik-zinciri — L9)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@master # TODO(E-HE): tam SHA'ya pinle
         with:
           image-ref: verikalkani-proxy:ci
           format: table

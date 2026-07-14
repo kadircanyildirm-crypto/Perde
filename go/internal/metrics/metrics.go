@@ -186,6 +186,21 @@ func (m *Metrics) Handler(token string, onReload func()) http.Handler {
 		}
 	}
 
+	// E-HC: durum-DEĞİŞTİREN yönetim uçları (/reload) için token ZORUNLU — token
+	// boş olsa bile reddedilir. Okuma uçları token boşken açık olabilir (yalnız
+	// gözlem), ama config/sertifika yeniden yükleten bir eylem kimlik-doğrulamasız
+	// olmamalı: aksi halde herhangi biri (CSRF dahil, basit POST) tetikleyebilir.
+	authAdmin := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if token == "" || !authorized(r, token) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				http.Error(w, "yönetim ucu: token zorunlu", http.StatusUnauthorized)
+				return
+			}
+			h(w, r)
+		}
+	}
+
 	mux.HandleFunc("/metrics", auth(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		m.writeProm(w)
@@ -196,7 +211,7 @@ func (m *Metrics) Handler(token string, onReload func()) http.Handler {
 	}))
 	// Yönetim API'si: config hot-reload (SIGHUP'a alternatif, cross-platform).
 	if onReload != nil {
-		mux.HandleFunc("/reload", auth(func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/reload", authAdmin(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
 				http.Error(w, "POST kullanın", http.StatusMethodNotAllowed)
 				return

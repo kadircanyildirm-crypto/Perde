@@ -226,9 +226,20 @@ func main() {
 			// M9: token yoksa /metrics, /api/stats, / kimlik-doğrulamasız açık.
 			log.Printf("⚠ UYARI: VK_METRICS_TOKEN boş → metrik uçları kimlik-doğrulamasız açık; üretimde bir token verin")
 		}
+		// E-HB: çıplak ListenAndServe yerine timeout'lu sunucu — metrik ucuna karşı
+		// Slowloris (yavaş başlık/gövde) DoS'unu önler. Token auth handler seviyesinde
+		// olduğundan bağlantı/başlık seviyesindeki tüketimi durduramaz; timeout durdurur.
+		srv := &http.Server{
+			Addr:              addr,
+			Handler:           met.Handler(os.Getenv("VK_METRICS_TOKEN"), reloadEngine),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      15 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
 		go func() {
 			log.Printf("    metrik paneli: http://%s", addr)
-			if err := http.ListenAndServe(addr, met.Handler(os.Getenv("VK_METRICS_TOKEN"), reloadEngine)); err != nil {
+			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Printf("metrik sunucu hatası: %v", err)
 			}
 		}()
@@ -334,7 +345,17 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		}
 	}()
 
-	met.OnConnOpen() // aktif bağlantı sayacı (kapanışta OnConnClose azaltır)
+	// E-HF: OnConnClose DEFER ile — her erken return'de (TLS/dial/startup hatası)
+	// de çağrılır. Aksi halde ActiveConns göstergesi bu yollarda sızıp sonsuz tırmanır
+	// (metrik paneli maskeleme garantilerinin gözlem yüzeyi olduğundan güvenilmez olur).
+	// c2s/s2c erken return'de 0'dır (o bağlantıda veri akmadı); veri fazına ulaşılırsa
+	// gerçek byte sayılarıyla güncellenip defer onları okur.
+	var c2s, s2c int64
+	met.OnConnOpen() // aktif bağlantı sayacı
+	defer func() {
+		met.OnConnClose(c2s, s2c) // nil-güvenli
+		log.Printf("↔  %s kapandı (client→db: %d B, db→client: %d B)", peer, c2s, s2c)
+	}()
 	setNoDelay(client)
 
 	// H9: el-sıkışma/başlangıç fazına deadline — TLS + StartupMessage + dial
@@ -448,7 +469,6 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 
 	var wg sync.WaitGroup
 	wg.Add(2)
-	var c2s, s2c int64
 
 	// C1: her iki yön AYRI goroutine'de çalışır; parse/maskeleme panik'i buralarda
 	// olur. recover'ı bu goroutine'lere koymak şart — aksi halde tek bozuk yanıt
@@ -486,9 +506,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		halfCloseWrite(client)
 	}()
 
-	wg.Wait()
-	met.OnConnClose(c2s, s2c) // nil-güvenli
-	log.Printf("↔  %s kapandı (client→db: %d B, db→client: %d B)", peer, c2s, s2c)
+	wg.Wait() // c2s/s2c set edildi; kapanış logu + OnConnClose defer'de (E-HF)
 }
 
 // newProcessor protokole göre uygun adaptörü kurar.

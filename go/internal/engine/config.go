@@ -57,6 +57,16 @@ func (c *Config) Policy(fallbackRole string) (*Policy, error) {
 		return nil, err
 	}
 	p.fallback = f
+
+	// E-HD: user_roles'taki her rol, roles'ta TANIMLI olmalı. Aksi halde EngineForUser
+	// o kullanıcıyı sessizce fallback'e düşürür; fallback izin-verici (ör. admin) ise
+	// bir yazım hatası (`analyst` yerine tanımsız `analyt`) SESSİZ PII sızıntısı olur.
+	// M3 gibi fail-closed: yükleme zamanında reddet.
+	for user, role := range c.UserRoles {
+		if _, ok := p.engines[role]; !ok {
+			return nil, fmt.Errorf("user_roles: '%s' kullanıcısı tanımsız rol %q'e işaret ediyor (roles bölümünde yok)", user, role)
+		}
+	}
 	return p, nil
 }
 
