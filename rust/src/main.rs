@@ -12,12 +12,16 @@
 //!   VK_LISTEN=127.0.0.1:6432 VK_UPSTREAM=127.0.0.1:5432 cargo run --release
 
 mod engine;
+mod extended;
+#[cfg(test)]
+mod m1_tests;
 mod pgproto;
 
 use engine::Engine;
+use extended::ExtState;
 use pgproto::Processor;
 use std::env;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -80,19 +84,57 @@ async fn handle(
     let (mut cr, mut cw) = client.into_split();
     let (mut sr, mut sw) = server.into_split();
 
-    // client -> db: şeffaf kopya (ayrı görevde).
+    // M1: genişletilmiş sorgu (Parse/Bind/Describe/Execute) izleme durumu.
+    // İki görev paylaşır: izleyici yazar, Processor okur.
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+
+    // client -> db: şeffaf kopya + genişletilmiş sorgu izleme (ayrı görevde).
+    let ext_c2s = ext.clone();
     let c2s = tokio::spawn(async move {
-        let r = tokio::io::copy(&mut cr, &mut sw).await;
+        let r = watch_client(&mut cr, &mut sw, ext_c2s).await;
         let _ = sw.shutdown().await;
         r.unwrap_or(0)
     });
 
     // db -> client: parse + maskele + ilet.
-    let s2c = pipe_mask(&mut sr, &mut cw, &engine).await.unwrap_or(0);
+    let s2c = pipe_mask(&mut sr, &mut cw, &engine, ext).await.unwrap_or(0);
     let c2s = c2s.await.unwrap_or(0);
 
     println!("↔  {peer} kapandı (client→db: {c2s} B, db→client: {s2c} B)");
     Ok(())
+}
+
+/// client->db yönünü ŞEFFAF kopyalar ve bu sırada genişletilmiş protokol
+/// mesajlarını izler (M1).
+///
+/// Sıralama kritik: mesaj önce PARSE EDİLİR, sonra sunucuya iletilir. Tersi olsaydı
+/// sunucu yanıtı, isteği kuyruğa yazmamızdan önce db->client görevine ulaşabilirdi
+/// (yarış) — kuyruk boş görünür, gereksiz degraded moda düşerdik. Kısmi mesajın
+/// byte'ları iletilir ama sunucu tamamlanmadan yanıt üretemez.
+async fn watch_client(
+    src: &mut tokio::net::tcp::OwnedReadHalf,
+    dst: &mut tokio::net::tcp::OwnedWriteHalf,
+    ext: Arc<Mutex<ExtState>>,
+) -> std::io::Result<u64> {
+    let mut pending: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; 32 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        // Önce durumu kaydet...
+        pending.extend_from_slice(&buf[..n]);
+        if let Ok(mut e) = ext.lock() {
+            let consumed = e.scan_frontend(&pending);
+            pending.drain(..consumed);
+        }
+        // ...sonra şeffaf iletim.
+        dst.write_all(&buf[..n]).await?;
+        total += n as u64;
+    }
+    Ok(total)
 }
 
 /// src'den okur, Processor ile maskeleyip dst'ye yazar. Döner: okunan toplam byte.
@@ -100,8 +142,9 @@ async fn pipe_mask(
     src: &mut tokio::net::tcp::OwnedReadHalf,
     dst: &mut tokio::net::tcp::OwnedWriteHalf,
     engine: &Engine,
+    ext: Arc<Mutex<ExtState>>,
 ) -> std::io::Result<u64> {
-    let mut proc = Processor::new(engine);
+    let mut proc = Processor::new(engine).with_ext(ext);
     let mut buf = vec![0u8; 32 * 1024];
     let mut total = 0u64;
     loop {

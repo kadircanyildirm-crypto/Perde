@@ -6,9 +6,11 @@
 //! (Parse+Describe -> sunucu RowDescription yollar) ve önbelleğe alır. Sonraki
 //! çalıştırmalar yalnızca Bind+Execute'tur: **sunucu RowDescription GÖNDERMEZ.**
 //!
+//! ```text
 //!   1. prepare(full_name)  -> RowDescription [full_name]
 //!   2. prepare(tc_kimlik)  -> RowDescription [tc_kimlik]   <- proxy'nin gördüğü SON tanım
 //!   3. query(full_name)    -> yalnız Bind+Execute, RowDescription YOK!
+//! ```
 //!
 //! 3. adımda proxy "en son gördüğü" RowDescription'a ([tc_kimlik]) dayanırsa,
 //! `full_name` değerine TC kolon kuralını uygular. Kolon kuralları değeri
