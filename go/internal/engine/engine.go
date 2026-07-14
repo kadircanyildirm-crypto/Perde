@@ -121,6 +121,13 @@ func (e *Engine) ScanText(s string) string {
 	return s
 }
 
+// looksStructured değer JSON/dizi/composite gibi YAPISAL mı (gömülü PII taraması
+// yalnız bunlarda yapılır — düz serbest metin H6 kapsamında, C-HA). PostgreSQL
+// jsonb `{`/`[`, dizi `{`, composite `(`, JSON string `"` içerir.
+func looksStructured(s string) bool {
+	return strings.ContainsAny(s, "{[(\"")
+}
+
 // MaskStyled tip-farkında maskeler. numericSafe true ise (kolon int/bigint/numeric)
 // maske rakamla ('0') yapılır → maskeli değer geçerli bir sayı olarak kalır ve
 // istemci sürücüsü type-casting hatası vermez. Aksi halde '*' kullanılır.
@@ -134,6 +141,20 @@ func (e *Engine) MaskStyled(column, value string, numericSafe bool) (string, boo
 func (e *Engine) MaskStyledK(column, value string, numericSafe bool) (string, bool, Kind) {
 	k := e.Classify(column, value)
 	if k == KindNone {
+		// C-HA: değerin TAMAMI PII değil ama İÇİNDE gömülü PII olabilir — jsonb
+		// (`{"tc_kimlik":"..."}`), text[] dizisi veya composite tip. ScanText bunları
+		// aynı-uzunlukta maskeler (checksum'lı, rol politikasına uyar).
+		//
+		// Yalnız YAPISAL değerlerde: düz SERBEST METİN (`Fatura No 4111... odendi`)
+		// H6 kapsamındadır — oradaki Luhn-geçen sayılar yanlış-pozitif sayılıp
+		// veri bozulmasın diye taranmaz. value_scan kapalıysa veya sayısal kolonsa
+		// da atlanır. Hızlı ön-eleme: PII ya rakam ya '@' içerir.
+		if e.valueScan && !numericSafe && looksStructured(value) &&
+			strings.ContainsAny(value, "0123456789@") {
+			if scanned := e.ScanText(value); scanned != value && len(scanned) == len(value) {
+				return scanned, true, KindEmbedded
+			}
+		}
 		return value, false, KindNone
 	}
 	if e.allowedMask != nil && !e.allowedMask[k] {

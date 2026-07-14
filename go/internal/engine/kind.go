@@ -10,10 +10,11 @@ package engine
 type Kind string
 
 const (
-	KindNone  Kind = ""
-	KindTC    Kind = "tc_kimlik"   // T.C. Kimlik Numarası
-	KindCard  Kind = "credit_card" // kredi kartı
-	KindPhone Kind = "phone"       // telefon numarası
-	KindEmail Kind = "email"       // e-posta
-	KindIBAN  Kind = "iban"        // IBAN (TR)
+	KindNone     Kind = ""
+	KindTC       Kind = "tc_kimlik"   // T.C. Kimlik Numarası
+	KindCard     Kind = "credit_card" // kredi kartı
+	KindPhone    Kind = "phone"       // telefon numarası
+	KindEmail    Kind = "email"       // e-posta
+	KindIBAN     Kind = "iban"        // IBAN (TR)
+	KindEmbedded Kind = "embedded"    // C-HA: hücre İÇİNDE gömülü PII (JSON/dizi/metin)
 )

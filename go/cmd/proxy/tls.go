@@ -125,28 +125,42 @@ var errTLSRequired = fmt.Errorf("VK_TLS_REQUIRE: düz-metin bağlantı reddedild
 // require=true ise bağlantıyı REDDEDER (M10: downgrade önleme), değilse okunan
 // baytları geri koyup düz bağlantıyı döndürür (geriye dönük uyumluluk).
 func maybeUpgradeTLS(client net.Conn, cfg *tls.Config, require bool) (net.Conn, error) {
-	hdr := make([]byte, 8)
-	if _, err := io.ReadFull(client, hdr); err != nil {
-		return client, err
-	}
-	length := binary.BigEndian.Uint32(hdr[0:4])
-	code := binary.BigEndian.Uint32(hdr[4:8])
-	if length == 8 && code == pgSSLRequestCode {
-		if _, err := client.Write([]byte{'S'}); err != nil {
+	for {
+		hdr := make([]byte, 8)
+		if _, err := io.ReadFull(client, hdr); err != nil {
 			return client, err
 		}
-		tlsConn := tls.Server(client, cfg)
-		if err := tlsConn.Handshake(); err != nil {
-			return client, err
+		length := binary.BigEndian.Uint32(hdr[0:4])
+		code := binary.BigEndian.Uint32(hdr[4:8])
+		if length == 8 && code == pgSSLRequestCode {
+			if _, err := client.Write([]byte{'S'}); err != nil {
+				return client, err
+			}
+			tlsConn := tls.Server(client, cfg)
+			if err := tlsConn.Handshake(); err != nil {
+				return client, err
+			}
+			return tlsConn, nil
 		}
-		return tlsConn, nil
+		// E-HA: GSSENCRequest de bir şifreleme müzakeresidir. Ele alınmazsa,
+		// require=false yolunda 8 baytı geri koyup upstream'e iletirdik → istemci ile
+		// DB proxy'nin ÇERÇEVELEYEMEDİĞİ bir GSSAPI-şifreli tünel kurar (maskeleme
+		// tümüyle baypas, C5'in TLS-yolu karşılığı). 'N' ile reddet; istemci sıradaki
+		// mesajda SSLRequest veya düz StartupMessage'a düşer (döngü ile beklenir —
+		// özyineleme değil: kötü niyetli çok-GSSENCRequest'te stack taşmasını önler).
+		if length == 8 && code == pgGSSEncRequestCode {
+			if _, err := client.Write([]byte{'N'}); err != nil {
+				return client, err
+			}
+			continue
+		}
+		if require {
+			// M10: TLS zorunlu — düz StartupMessage ile downgrade'e izin verme.
+			return client, errTLSRequired
+		}
+		// SSLRequest/GSSENCRequest değil -> okunan 8 baytı geri koy.
+		return &prefixConn{Conn: client, prefix: hdr}, nil
 	}
-	if require {
-		// M10: TLS zorunlu — düz StartupMessage ile downgrade'e izin verme.
-		return client, errTLSRequired
-	}
-	// SSLRequest değil -> okunan 8 baytı geri koy.
-	return &prefixConn{Conn: client, prefix: hdr}, nil
 }
 
 // prefixConn, önceden okunmuş baytları ilk Read'lerde geri veren bir net.Conn

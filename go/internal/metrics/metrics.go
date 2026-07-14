@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-var kindNames = []string{"tc_kimlik", "credit_card", "phone", "email", "iban"}
+var kindNames = []string{"tc_kimlik", "credit_card", "phone", "email", "iban", "embedded"}
 
 type Metrics struct {
 	Connections   atomic.Int64
