@@ -62,6 +62,13 @@ type Processor struct {
 	// atlanır.
 	PrepareNext *atomic.Bool
 
+	// FetchNext client tarafından set edilir: bir sonraki yanıt bir COM_STMT_FETCH
+	// (server-side cursor) yanıtı mı (D-1)? Cursor yanıtı kolon-sayısı öneki OLMADAN
+	// doğrudan binary satırlar döndürür; durum makinesi bunları güvenle çerçeveleyip
+	// maskeleyemez. SESSİZ SIZMASIN diye fail-open sinyali verilir (strict'te kapatılır).
+	// Tam cursor maskeleme gelecek iştir (kolonları cursor-açan EXECUTE'tan taşımak).
+	FetchNext *atomic.Bool
+
 	// G-02: Strict true ise binary sonuç setleri (maskelenemeyen) geçirilmez,
 	// bağlantı kapatılır. OnFailOpen, binary satır geçişinde çağrılır (gözlem).
 	Strict     bool
@@ -164,6 +171,25 @@ func (p *Processor) process(pkt []byte) {
 		}
 
 	case phaseIdle:
+		// D-1: COM_STMT_FETCH (server-side cursor) yanıtı. Kolon-sayısı öneki YOKtur;
+		// doğrudan binary satırlar + sonlandırıcı EOF/OK/ERR gelir. Durum makinesi bu
+		// satırları güvenle çerçeveleyip maskeleyemediğinden, her satır için fail-open
+		// sinyali verilir (strict'te bağlantı kapatılır) — sessiz sızıntı yerine
+		// gözlemlenebilir/kapatılabilir. EOF(0xfe,<9)/ERR(0xff) cursor batch'ini bitirir.
+		if p.FetchNext != nil && p.FetchNext.Load() {
+			isEnd := (b0 == 0xfe && len(body) < 9) || b0 == 0xff
+			if isEnd {
+				p.FetchNext.Store(false) // batch bitti; sonraki FETCH yeniden işaretler
+			} else if p.OnFailOpen != nil || p.Strict {
+				if p.OnFailOpen != nil {
+					p.OnFailOpen()
+				}
+				if p.Strict {
+					p.strictViolation = true
+				}
+			}
+			break
+		}
 		// H3: bir sonraki yanıt COM_STMT_PREPARE yanıtıysa -> sonuç seti DEĞİL,
 		// param+kolon tanımlarıdır; kaydırmayı önlemek için özel ele al.
 		if p.PrepareNext != nil && p.PrepareNext.Load() {
@@ -379,7 +405,7 @@ func readLenenc(b []byte) (uint64, int, bool) {
 // izleyip prepared-statement (binary) sonuç seti beklendiğinde binaryNext'i
 // işaretler. Böylece sunucu tarafındaki Processor, binary satırları text sanıp
 // bozmaz — onları maskelemeden geçirir.
-func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext *atomic.Bool) (int64, error) {
+func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext, fetchNext *atomic.Bool) (int64, error) {
 	var pending []byte
 	tmp := make([]byte, 32*1024)
 	var total int64
@@ -390,7 +416,7 @@ func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext *atomic.B
 				return total, werr
 			}
 			total += int64(n)
-			pending = scanCommands(append(pending, tmp[:n]...), binaryNext, prepareNext)
+			pending = scanCommands(append(pending, tmp[:n]...), binaryNext, prepareNext, fetchNext)
 		}
 		if rerr != nil {
 			if rerr == io.EOF {
@@ -403,7 +429,7 @@ func WatchClient(dst io.Writer, src io.Reader, binaryNext, prepareNext *atomic.B
 
 // scanCommands tamamlanan client paketlerini gezer; komut fazı paketlerinde
 // (sıra no 0) komut byte'ına göre binaryNext'i günceller. Kalan kısmi tamponu döndürür.
-func scanCommands(buf []byte, binaryNext, prepareNext *atomic.Bool) []byte {
+func scanCommands(buf []byte, binaryNext, prepareNext, fetchNext *atomic.Bool) []byte {
 	for {
 		if len(buf) < 4 {
 			return buf
@@ -420,6 +446,10 @@ func scanCommands(buf []byte, binaryNext, prepareNext *atomic.Bool) []byte {
 			switch buf[4] {
 			case 0x17: // COM_STMT_EXECUTE -> binary sonuç seti
 				binaryNext.Store(true)
+			case 0x1c: // COM_STMT_FETCH -> server-side cursor batch (D-1)
+				if fetchNext != nil {
+					fetchNext.Store(true)
+				}
 			case 0x16: // COM_STMT_PREPARE -> yanıt param+kolon tanımlarıdır (H3)
 				if prepareNext != nil {
 					prepareNext.Store(true)

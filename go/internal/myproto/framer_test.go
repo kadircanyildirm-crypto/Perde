@@ -250,19 +250,78 @@ func TestBinaryMalformedRowFailOpen(t *testing.T) {
 }
 
 func TestScanCommands(t *testing.T) {
-	var bn, pn atomic.Bool
-	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), &bn, &pn) // COM_STMT_EXECUTE
+	var bn, pn, fn atomic.Bool
+	scanCommands(myPkt(0, []byte{0x17, 1, 2, 3}), &bn, &pn, &fn) // COM_STMT_EXECUTE
 	if !bn.Load() {
 		t.Error("COM_STMT_EXECUTE binary'yi işaretlemeliydi")
 	}
-	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), &bn, &pn) // COM_QUERY
+	scanCommands(myPkt(0, append([]byte{0x03}, []byte("SELECT 1")...)), &bn, &pn, &fn) // COM_QUERY
 	if bn.Load() {
 		t.Error("COM_QUERY text'e dönmeliydi")
 	}
 	// H3: COM_STMT_PREPARE (0x16) prepareNext'i işaretlemeli.
-	scanCommands(myPkt(0, []byte{0x16, 'S', 'E', 'L'}), &bn, &pn)
+	scanCommands(myPkt(0, []byte{0x16, 'S', 'E', 'L'}), &bn, &pn, &fn)
 	if !pn.Load() {
 		t.Error("COM_STMT_PREPARE prepareNext'i işaretlemeliydi")
+	}
+	// D-1: COM_STMT_FETCH (0x1c) fetchNext'i işaretlemeli.
+	scanCommands(myPkt(0, []byte{0x1c, 1, 2, 3, 4}), &bn, &pn, &fn)
+	if !fn.Load() {
+		t.Error("COM_STMT_FETCH fetchNext'i işaretlemeliydi")
+	}
+}
+
+// D-1: cursor FETCH yanıtı (kolon-sayısı öneksiz binary satırlar) SESSİZ geçmemeli;
+// her satır fail-open sinyali vermeli, EOF batch'i bitirmeli.
+func TestCursorFetchSignalsFailOpen(t *testing.T) {
+	var out bytes.Buffer
+	failOpens := 0
+	var fn atomic.Bool
+	fn.Store(true) // COM_STMT_FETCH gönderildi
+	p := &Processor{
+		Out:        &out,
+		ph:         phaseIdle,
+		FetchNext:  &fn,
+		Mask:       func(c, v string) (string, bool) { return v, false },
+		OnFailOpen: func() { failOpens++ },
+	}
+	// İki binary satır (0x00 başlık) + sonlandırıcı EOF.
+	_ = p.Feed(myPkt(1, []byte{0x00, 0x01, 0x05, '1', '0', '0', '0', '0'}))
+	_ = p.Feed(myPkt(2, []byte{0x00, 0x02, 0x05, '2', '0', '0', '0', '0'}))
+	_ = p.Feed(myPkt(3, []byte{0xfe, 0, 0, 0, 0})) // EOF (5 byte)
+	_ = p.Flush()
+
+	if failOpens < 2 {
+		t.Errorf("cursor satırları fail-open sinyali vermeliydi (sessiz sızıntı), aldı: %d", failOpens)
+	}
+	if fn.Load() {
+		t.Error("EOF cursor batch'ini bitirmeliydi (fetchNext=false)")
+	}
+	// Satırlar aynen geçmeli (fail-open: bağlantı bozulmaz).
+	if !bytes.Contains(out.Bytes(), []byte("10000")) {
+		t.Error("cursor satırları aynen iletilmeliydi")
+	}
+}
+
+// D-1 strict: cursor satırı iletilmeden bağlantı kapatılmalı.
+func TestCursorFetchStrictFailClosed(t *testing.T) {
+	var out bytes.Buffer
+	var fn atomic.Bool
+	fn.Store(true)
+	p := &Processor{
+		Out:        &out,
+		ph:         phaseIdle,
+		FetchNext:  &fn,
+		Strict:     true,
+		Mask:       func(c, v string) (string, bool) { return v, false },
+		OnFailOpen: func() {},
+	}
+	err := p.Feed(myPkt(1, []byte{0x00, 0x01, 0x05, 's', 'e', 'c', 'r', 't'}))
+	if err == nil {
+		t.Error("strict: cursor satırı errFailClosed döndürmeliydi")
+	}
+	if bytes.Contains(out.Bytes(), []byte("secrt")) {
+		t.Error("strict: cursor satırı iletilmemeliydi")
 	}
 }
 

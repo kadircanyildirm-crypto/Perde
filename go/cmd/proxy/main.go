@@ -429,6 +429,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 	}
 	var binaryNext atomic.Bool  // sadece MySQL: sonraki sonuç seti binary mi?
 	var prepareNext atomic.Bool // sadece MySQL: sonraki yanıt COM_STMT_PREPARE mi (H3)?
+	var fetchNext atomic.Bool   // sadece MySQL: sonraki yanıt COM_STMT_FETCH cursor mı (D-1)?
 	// M1: sadece PostgreSQL — genişletilmiş sorgu (Parse/Bind/Describe/Execute)
 	// izleme durumu. İki goroutine paylaşır (izleyici yazar, Processor okur).
 	var pgExt *pgproto.ExtState
@@ -436,7 +437,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		pgExt = pgproto.NewExtState()
 	}
 	onFailOpen := func() { met.OnFailOpen() }
-	proc := newProcessor(proto, client, eng, onRow, &binaryNext, &prepareNext, onFailOpen, met, pgExt)
+	proc := newProcessor(proto, client, eng, onRow, &binaryNext, &prepareNext, &fetchNext, onFailOpen, met, pgExt)
 
 	// H9: kurulum bitti — el-sıkışma deadline'ını kaldır (veri fazı idleTimeout'a
 	// veya sınırsıza döner; uzun sorgular kesilmez).
@@ -468,7 +469,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		defer guard("client→db")
 		switch proto {
 		case "mysql":
-			c2s, _ = myproto.WatchClient(server, client, &binaryNext, &prepareNext)
+			c2s, _ = myproto.WatchClient(server, client, &binaryNext, &prepareNext, &fetchNext)
 		case "postgres":
 			c2s, _ = pgproto.WatchClient(server, client, pgExt)
 		default:
@@ -492,7 +493,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
-	onRow func(cols []string, vals []string, maskedCount int), binaryNext, prepareNext *atomic.Bool,
+	onRow func(cols []string, vals []string, maskedCount int), binaryNext, prepareNext, fetchNext *atomic.Bool,
 	onFailOpen func(), met *metrics.Metrics, pgExt *pgproto.ExtState) streamProc {
 
 	switch proto {
@@ -505,7 +506,7 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 			}
 			return m, ok
 		}
-		return &myproto.Processor{Out: out, Mask: mysqlMask, OnRow: onRow, BinaryNext: binaryNext, PrepareNext: prepareNext, Strict: strict, OnFailOpen: onFailOpen}
+		return &myproto.Processor{Out: out, Mask: mysqlMask, OnRow: onRow, BinaryNext: binaryNext, PrepareNext: prepareNext, FetchNext: fetchNext, Strict: strict, OnFailOpen: onFailOpen}
 	case "mongo": // PoC: BSON string alanlarını maskeler (hep metin -> tip-güvenli)
 		mongoMask := func(col, val string) (string, bool) {
 			m, ok, k := eng.MaskStyledK(col, val, false)
