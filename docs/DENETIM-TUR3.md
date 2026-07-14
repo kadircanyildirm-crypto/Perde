@@ -27,12 +27,19 @@ Denetçi kapsamları: (A) Go M1/pgproto, (B) Rust M1/pgproto, (C) PII motoru
 | C-HA | YÜKSEK | JSON/JSONB/dizi/composite hücre içindeki gömülü PII maskelenmiyordu | ✅ `MaskStyledK` yapısal değerlerde `ScanText` fallback'i (tek nokta → pg/mysql/mongo hepsi). Serbest metin H6 kapsamında bırakıldı |
 | E-HA | YÜKSEK | TLS modunda GSSENCRequest tünellenip maskeleme baypas | ✅ `maybeUpgradeTLS` GSSENCRequest'i `'N'` ile reddeder (döngü, stack-safe) |
 
-## AÇIK — YÜKSEK öncelik (PII sızıntısı / değişmez kural ihlali)
+## KAPATILDI — Denetim #21 (MySQL cursor)
 
-| Kod | Kaynak | Sorun | Etki |
-|-----|--------|-------|------|
-| D-1 | MySQL | **COM_STMT_FETCH** (server-side cursor, 0x1C) satırları maskesiz sızar; durum makinesi cursor yanıtını tanımıyor | JDBC `useCursorFetch=true` → büyük sonuç setleri (en çok PII) sessizce sızar, strict'te bile |
-| C-HB | Motor | Rust motoru VK_CONFIG'i tamamen yok sayıyor + `allowedMask` (rol) + `ScanText` YOK | Config özel kolon kuralları Rust'ta maskelenmez; rol politikası yok; hata-mesajı PII'si Rust'ta sızar |
+| Kod | Önem | Sorun | Durum |
+|-----|------|-------|-------|
+| D-1 | YÜKSEK | COM_STMT_FETCH (cursor) satırları maskesiz sızar | ✅ 0x1C izlenir → fail-open sinyali + strict kapatır (tam maskeleme gelecek iş) |
+
+## KAPATILDI — Denetim #22 (Rust motor paritesi)
+
+| Kod | Önem | Sorun | Durum |
+|-----|------|-------|-------|
+| C-HB | YÜKSEK | Rust motoru config/rol'ü sessizce yok sayıyor + gömülü PII (jsonb/hata mesajı) taraması yok | ✅ VK_CONFIG/VK_ROLE fail-closed reddedilir (H1 deseni); `scan_embedded` + `scan_text` (C-HA/H8-M2 paritesi); ErrorResponse işleme |
+
+**→ TÜM YÜKSEK BULGULAR KAPATILDI.** Kalan: ORTA + DÜŞÜK.
 
 ---
 

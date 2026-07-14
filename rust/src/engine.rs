@@ -75,15 +75,100 @@ impl Engine {
     /// maske '0' ile yapılır → maskeli değer geçerli bir sayı kalır ve istemci
     /// sürücüsü type-casting hatası vermez (Go MaskStyled paritesi). Aksi halde '*'.
     pub fn mask_styled(&self, column: &str, value: &str, numeric_safe: bool) -> Option<String> {
-        let k = self.classify(column, value)?;
-        let mb = if numeric_safe { b'0' } else { b'*' };
-        let masked = mask_for(k, value, mb);
-        if masked.len() == value.len() {
-            Some(masked)
-        } else {
-            None
+        if let Some(k) = self.classify(column, value) {
+            let mb = if numeric_safe { b'0' } else { b'*' };
+            let masked = mask_for(k, value, mb);
+            return if masked.len() == value.len() {
+                Some(masked)
+            } else {
+                None
+            };
+        }
+        // C-HA: değerin TAMAMI PII değil ama İÇİNDE gömülü PII olabilir (jsonb, dizi,
+        // composite). Yalnız YAPISAL değerlerde — düz serbest metin H6 kapsamında.
+        // Sayısal kolonda anlamsız (atla). Go MaskStyledK paritesi.
+        if self.value_scan && !numeric_safe && looks_structured(value) {
+            return scan_embedded(value);
+        }
+        None
+    }
+}
+
+/// Değer JSON/dizi/composite gibi YAPISAL mı (gömülü PII taraması yalnız bunlarda;
+/// serbest metin H6 kapsamında). Go `looksStructured` paritesi.
+fn looks_structured(s: &str) -> bool {
+    s.bytes().any(|b| matches!(b, b'{' | b'[' | b'(' | b'"'))
+}
+
+impl Engine {
+    /// H8/M2 (C-HB paritesi): metin İÇİNDEKİ gömülü PII'yi maskeler. Hata mesajı
+    /// (ErrorResponse) alanları için — yapısal ön-filtre YOK (sistem mesajıdır, veri
+    /// değil; `Key (email)=(x@y.com)` gibi serbest metinde de PII maskelenir).
+    /// Go `Engine.ScanText` paritesi. Değişiklik yoksa None.
+    pub fn scan_text(&self, s: &str) -> Option<String> {
+        scan_embedded(s)
+    }
+}
+
+/// Metin İÇİNDEKİ gömülü PII'yi (e-posta, IBAN, TC, kart) bulup her birini AYNI
+/// byte uzunluğunda maskeler; değişiklik yoksa None. Go `ScanText` paritesi
+/// (telefon YOK — serbest metinde yalancı-pozitif). Token = boşluksuz PII-karakter
+/// dizisi (jsonb/dizi değerleri boşluksuzdur).
+fn scan_embedded(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut changed = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if !is_token_byte(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && is_token_byte(bytes[i]) {
+            i += 1;
+        }
+        let token = &s[start..i];
+        if let Some(k) = classify_embedded(token) {
+            let masked = mask_for(k, token, b'*');
+            if masked.len() == token.len() {
+                out[start..i].copy_from_slice(masked.as_bytes());
+                changed = true;
+            }
         }
     }
+    if changed {
+        String::from_utf8(out).ok()
+    } else {
+        None
+    }
+}
+
+fn is_token_byte(b: u8) -> bool {
+    matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'%' | b'+' | b'-' | b'@')
+}
+
+/// Gömülü bir token'ı sınıflandırır (checksum'lı — yalancı-pozitif düşük).
+fn classify_embedded(token: &str) -> Option<Kind> {
+    if token.contains('@') {
+        return if valid_email(token) {
+            Some(Kind::Email)
+        } else {
+            None
+        };
+    }
+    if (token.starts_with("TR") || token.starts_with("tr")) && valid_iban_tr(token) {
+        return Some(Kind::Iban);
+    }
+    if token.bytes().all(|b| b.is_ascii_digit()) {
+        if token.len() == 11 && valid_tc(token) {
+            return Some(Kind::Tc);
+        }
+        if (13..=19).contains(&token.len()) && valid_luhn(token) {
+            return Some(Kind::Card);
+        }
+    }
+    None
 }
 
 impl Default for Engine {
@@ -404,5 +489,72 @@ mod tests {
         assert!(e.mask("aciklama", "5551234567").is_some());
         assert!(is_bare_numeric("+90 (555) 123-45-67"));
         assert!(!is_bare_numeric("abc123"));
+    }
+
+    // C-HB: gömülü PII (jsonb/dizi/composite) maskelenmeli — Go C-HA paritesi.
+    #[test]
+    fn embedded_pii_in_structured_cells() {
+        let e = Engine::new();
+        let cases = [
+            (
+                r#"{"tc_kimlik":"10000000146","sehir":"Ankara"}"#,
+                "10000000146",
+            ),
+            (r#"{"mail":"kadir@example.com"}"#, "kadir@example.com"),
+            (
+                r#"{"iban":"TR330006100519786457841326"}"#,
+                "TR330006100519786457841326",
+            ),
+            (r#"{"card":"4111111111111111"}"#, "4111111111111111"),
+            ("{10000000146,aktif}", "10000000146"),
+        ];
+        for (val, leaked) in cases {
+            let masked = e
+                .mask("data", val)
+                .unwrap_or_else(|| panic!("maskelenmedi: {val}"));
+            assert_eq!(masked.len(), val.len(), "uzunluk değişti: {val}");
+            assert!(!masked.contains(leaked), "SIZINTI: {leaked} -> {masked}");
+        }
+    }
+
+    // C-HB + H6: düz serbest metin YAPISAL değildir; maskelenMEMELİ (Go paritesi).
+    #[test]
+    fn embedded_skips_free_text() {
+        let e = Engine::new();
+        assert_eq!(
+            e.mask("aciklama", "Fatura No 4111111111111111 odendi"),
+            None
+        );
+        assert_eq!(e.mask("aciklama", "Musteri 10000000146 kayitli"), None);
+    }
+
+    // C-HB: numeric_safe kolonda gömülü tarama atlanmalı.
+    #[test]
+    fn embedded_skipped_for_numeric() {
+        let e = Engine::new();
+        assert_eq!(
+            e.mask_styled("bakiye", r#"{"card":"4111111111111111"}"#, true),
+            None
+        );
+        assert!(e
+            .mask_styled("data", r#"{"card":"4111111111111111"}"#, false)
+            .is_some());
+    }
+
+    // C-HB: scan_text (ErrorResponse yolu) gömülü PII'yi maskeler, aynı uzunluk.
+    #[test]
+    fn scan_text_masks_embedded() {
+        let e = Engine::new();
+        let m = e
+            .scan_text("Key (email)=(kadir@example.com) already exists")
+            .unwrap();
+        assert!(!m.contains("kadir@example.com"), "e-posta sızdı: {m}");
+        assert!(m.contains("already exists"), "bağlam bozuldu: {m}");
+        assert_eq!(
+            m.len(),
+            "Key (email)=(kadir@example.com) already exists".len()
+        );
+        // PII yoksa None.
+        assert!(e.scan_text("duplicate key value").is_none());
     }
 }

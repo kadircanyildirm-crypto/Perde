@@ -18,6 +18,8 @@ const MSG_NO_DATA: u8 = b'n';
 const MSG_PORTAL_SUSPENDED: u8 = b's';
 const MSG_EMPTY_QUERY: u8 = b'I';
 const MSG_READY_FOR_QUERY: u8 = b'Z';
+const MSG_ERROR_RESPONSE: u8 = b'E'; // alanlarında gömülü PII olabilir (H8/M2)
+const MSG_NOTICE_RESPONSE: u8 = b'N';
 
 /// Bir bağlantının DB->client yönünü işler: çerçeveler, DataRow'ları maskeler ve
 /// iletilecek (değiştirilmiş) byte'ları döndürür. Anlamadığı mesaja dokunmaz
@@ -289,6 +291,8 @@ impl<'a> Processor<'a> {
         match msg[0] {
             MSG_ROW_DESCRIPTION => self.parse_row_desc(&msg[5..]),
             MSG_DATA_ROW => self.handle_data_row(&mut msg[5..]),
+            // H8/M2 (C-HB paritesi): ErrorResponse/NoticeResponse alanlarındaki gömülü PII.
+            MSG_ERROR_RESPONSE | MSG_NOTICE_RESPONSE => self.mask_error_fields(&mut msg[5..]),
             // M1: izleme kancaları — akış sınırlarında kuyruğu ilerlet/sıfırla.
             MSG_COMMAND_COMPLETE | MSG_PORTAL_SUSPENDED | MSG_EMPTY_QUERY => {
                 self.with_ext_lock(|e| e.note_execute_done())
@@ -304,6 +308,31 @@ impl<'a> Processor<'a> {
             if let Ok(mut e) = ext.lock() {
                 f(&mut e);
             }
+        }
+    }
+
+    /// H8/M2 (C-HB paritesi): ErrorResponse/NoticeResponse alanlarını gezer ve her
+    /// alan değerindeki (cstring) gömülü PII'yi YERİNDE, aynı uzunlukta maskeler.
+    /// Gövde: [alanTipi(1)][değer\0]...[00]. Go `maskErrorFields` paritesi.
+    fn mask_error_fields(&self, body: &mut [u8]) {
+        let mut off = 0;
+        while off < body.len() {
+            let ft = body[off];
+            off += 1;
+            if ft == 0 {
+                return; // alanlar sonlandırıcısı
+            }
+            let Some(z) = body[off..].iter().position(|&b| b == 0) else {
+                return;
+            };
+            if let Ok(val) = std::str::from_utf8(&body[off..off + z]) {
+                if let Some(masked) = self.engine.scan_text(val) {
+                    if masked.len() == z {
+                        body[off..off + z].copy_from_slice(masked.as_bytes());
+                    }
+                }
+            }
+            off += z + 1;
         }
     }
 

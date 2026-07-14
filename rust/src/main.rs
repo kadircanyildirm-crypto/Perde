@@ -39,6 +39,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
 
+    // C-HB: Rust veri düzlemi harici konfig (özel kolon kuralları) ve rol-tabanlı
+    // maskeleme (VK_CONFIG/VK_ROLE) DESTEKLEMEZ — yalnız gömülü varsayılan kurallar.
+    // Bunları sessizce yok saymak sızıntı tuzağıdır: kullanıcı "analyst rolü, yalnız
+    // TC maskele" veya "musteri_no kolonu da TC'dir" der, Rust uygulamaz. H1 gibi
+    // fail-closed reddet — konfig'li maskeleme için Go proxy'si kullanılır.
+    if env::var("VK_CONFIG").is_ok() || env::var("VK_ROLE").is_ok() {
+        eprintln!(
+            "✗ Rust veri düzlemi VK_CONFIG/VK_ROLE (harici kural + rol politikası) desteklemez."
+        );
+        eprintln!("  Sessiz sızıntı riskini önlemek için başlatma reddedildi.");
+        eprintln!("  Konfig/rol-tabanlı maskeleme için Go proxy'sini kullanın (go/cmd/proxy).");
+        std::process::exit(1);
+    }
+
     let listen = env::var("VK_LISTEN").unwrap_or_else(|_| "127.0.0.1:6432".to_string());
     let upstream = env::var("VK_UPSTREAM").unwrap_or_else(|_| "127.0.0.1:5432".to_string());
 
