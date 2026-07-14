@@ -27,6 +27,7 @@ type Metrics struct {
 	RowsMasked    atomic.Int64
 	ValuesMasked  atomic.Int64
 	FailOpen      atomic.Int64
+	Degraded      atomic.Int64 // M1: kolon bağlamı çözülemedi -> yalnız değer taraması
 	BytesToDB     atomic.Int64
 	BytesToClient atomic.Int64
 	ProcessNanos  atomic.Int64 // toplam maskeleme işleme süresi (ns) — latency
@@ -77,6 +78,16 @@ func (m *Metrics) OnFailOpen() {
 	m.FailOpen.Add(1)
 }
 
+// OnDegraded (M1): bir satırın kolon bağlamı çözülemedi — kolon-adı kuralları
+// atlandı, yalnız değer taraması (checksum'lı PII) uygulandı. Fail-open DEĞİLDİR:
+// satır yine maskelenir, veri bütünlüğü korunur. Ayrı sayaç, çünkü ayrı olay.
+func (m *Metrics) OnDegraded() {
+	if m == nil {
+		return
+	}
+	m.Degraded.Add(1)
+}
+
 // OnKind, hangi PII türünün maskelendiğini sayar (per-kind gözlem).
 func (m *Metrics) OnKind(kind string) {
 	if m == nil {
@@ -102,6 +113,7 @@ type snapshot struct {
 	RowsMasked    int64   `json:"rows_masked"`
 	ValuesMasked  int64   `json:"values_masked"`
 	FailOpen      int64   `json:"fail_open"`
+	Degraded      int64   `json:"degraded"`
 	BytesToDB     int64   `json:"bytes_to_db"`
 	BytesToClient int64   `json:"bytes_to_client"`
 	AvgMaskUs     float64 `json:"avg_mask_us"`
@@ -121,6 +133,7 @@ func (m *Metrics) snap() snapshot {
 		RowsMasked:    m.RowsMasked.Load(),
 		ValuesMasked:  m.ValuesMasked.Load(),
 		FailOpen:      m.FailOpen.Load(),
+		Degraded:      m.Degraded.Load(),
 		BytesToDB:     m.BytesToDB.Load(),
 		BytesToClient: m.BytesToClient.Load(),
 		AvgMaskUs:     avgUs,
@@ -139,6 +152,8 @@ func (m *Metrics) writeProm(w http.ResponseWriter) {
 	p("verikalkani_rows_masked_total", "counter", "Maskelenen satir", s.RowsMasked)
 	p("verikalkani_values_masked_total", "counter", "Maskelenen deger", s.ValuesMasked)
 	p("verikalkani_fail_open_total", "counter", "Maskelenmeden gecen (fail-open)", s.FailOpen)
+	p("verikalkani_degraded_rows_total", "counter",
+		"Kolon baglami cozulemeyen satir (yalniz deger taramasi)", s.Degraded)
 	p("verikalkani_bytes_to_client_total", "counter", "Istemciye byte", s.BytesToClient)
 	p("verikalkani_bytes_to_db_total", "counter", "DB'ye byte", s.BytesToDB)
 	fmt.Fprintf(w, "# HELP verikalkani_mask_seconds_total Toplam maskeleme isleme suresi\n"+

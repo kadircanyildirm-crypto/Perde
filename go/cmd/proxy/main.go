@@ -429,8 +429,14 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 	}
 	var binaryNext atomic.Bool  // sadece MySQL: sonraki sonuç seti binary mi?
 	var prepareNext atomic.Bool // sadece MySQL: sonraki yanıt COM_STMT_PREPARE mi (H3)?
+	// M1: sadece PostgreSQL — genişletilmiş sorgu (Parse/Bind/Describe/Execute)
+	// izleme durumu. İki goroutine paylaşır (izleyici yazar, Processor okur).
+	var pgExt *pgproto.ExtState
+	if proto == "postgres" {
+		pgExt = pgproto.NewExtState()
+	}
 	onFailOpen := func() { met.OnFailOpen() }
-	proc := newProcessor(proto, client, eng, onRow, &binaryNext, &prepareNext, onFailOpen, met)
+	proc := newProcessor(proto, client, eng, onRow, &binaryNext, &prepareNext, onFailOpen, met, pgExt)
 
 	// H9: kurulum bitti — el-sıkışma deadline'ını kaldır (veri fazı idleTimeout'a
 	// veya sınırsıza döner; uzun sorgular kesilmez).
@@ -454,14 +460,18 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 		}
 	}
 
-	// client -> db: şeffaf kopya. MySQL'de ayrıca komutları izleyip binary
-	// (prepared) sonuç setlerini işaretler (bozulmadan geçirilmeleri için).
+	// client -> db: şeffaf kopya. MySQL'de komutları izleyip binary (prepared)
+	// sonuç setlerini işaretler; PostgreSQL'de genişletilmiş sorgu akışını izleyip
+	// DataRow'ların kolon adlarını/formatını bayat RowDescription'a düşmeden çözer (M1).
 	go func() {
 		defer wg.Done()
 		defer guard("client→db")
-		if proto == "mysql" {
+		switch proto {
+		case "mysql":
 			c2s, _ = myproto.WatchClient(server, client, &binaryNext, &prepareNext)
-		} else {
+		case "postgres":
+			c2s, _ = pgproto.WatchClient(server, client, pgExt)
+		default:
 			c2s, _ = io.Copy(server, client)
 		}
 		halfCloseWrite(server)
@@ -483,7 +493,7 @@ func handleConnection(client net.Conn, upstreamAddr, proto string, tlsCfg *tls.C
 // newProcessor protokole göre uygun adaptörü kurar.
 func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 	onRow func(cols []string, vals []string, maskedCount int), binaryNext, prepareNext *atomic.Bool,
-	onFailOpen func(), met *metrics.Metrics) streamProc {
+	onFailOpen func(), met *metrics.Metrics, pgExt *pgproto.ExtState) streamProc {
 
 	switch proto {
 	case "mysql":
@@ -514,7 +524,9 @@ func newProcessor(proto string, out io.Writer, eng *engine.Engine,
 			}
 			return m, ok
 		}
-		return &pgproto.Processor{Out: out, Mask: eng.Mask, MaskTyped: pgMaskTyped, ScanText: eng.ScanText, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen}
+		return &pgproto.Processor{Out: out, Mask: eng.Mask, MaskTyped: pgMaskTyped,
+			ScanText: eng.ScanText, OnRow: onRow, Strict: strict, OnFailOpen: onFailOpen,
+			Ext: pgExt, OnDegraded: met.OnDegraded} // M1
 	}
 }
 
