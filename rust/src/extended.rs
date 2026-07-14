@@ -170,7 +170,7 @@ impl ExtState {
                 return off;
             }
             let length = u32::from_be_bytes([rem[1], rem[2], rem[3], rem[4]]);
-            if length < 4 || length > MAX_MSG_LEN {
+            if !(4..=MAX_MSG_LEN).contains(&length) {
                 self.pending.clear(); // anlamsız -> izlemeyi bırak
                 return buf.len();
             }
