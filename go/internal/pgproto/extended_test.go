@@ -561,6 +561,168 @@ func TestM1WatchClientIsTransparent(t *testing.T) {
 	}
 }
 
+// M1 DESYNC: unnamed portal ("") pipelining ile yeniden kullanılırsa, ikinci Bind
+// portals[""]'i üzerine yazar. Execute op'u portalı İSİMLE çözerse, ilk Execute'un
+// satırları İKİNCİ portalın kolonlarını görür → yanlış maskeleme (bozulma + sızıntı).
+// Çözüm: Execute op'una Bind anındaki portal SNAPSHOT'ı gömülür.
+func TestM1UnnamedPortalPipelineDesync(t *testing.T) {
+	ext := NewExtState()
+	var out bytes.Buffer
+	p := &Processor{Out: &out, Mask: starMask, Ext: ext}
+
+	feedFE(t, ext, feParse("s_name", "select full_name"), feDescribe('S', "s_name"), feSync())
+	feedBE(t, p, buildRowDesc([]string{"full_name"}), beReady())
+	feedFE(t, ext, feParse("s_sec", "select secret"), feDescribe('S', "s_sec"), feSync())
+	feedBE(t, p, buildRowDesc([]string{"secret"}), beReady())
+
+	// PIPELINING: iki Bind+Execute AYNI unnamed portal ile, arada Sync YOK.
+	feedFE(t, ext,
+		feBind("", "s_name", nil), feExecute(""),
+		feBind("", "s_sec", nil), feExecute(""),
+		feSync())
+
+	// Sunucu: önce s_name (full_name), sonra s_sec (secret) sonuçları.
+	feedBE(t, p,
+		buildDataRow([]string{"MehmetKaya1"}), beCommandComplete(),
+		buildDataRow([]string{"aaaaa"}), beCommandComplete(), beReady())
+
+	got := out.String()
+	if !bytesContainsStr(got, "MehmetKaya1") {
+		t.Error("DESYNC: ilk Execute'un full_name'i bozuldu (unnamed portal üzerine yazıldı)")
+	}
+	if !bytesContainsStr(got, "*****") {
+		t.Error("ikinci Execute'un secret'i maskelenmedi")
+	}
+}
+
+// M1 DESYNC (Describe portal varyantı): Describe('P',”) snapshot'ı da yakalamalı.
+func TestM1UnnamedPortalDescribeDesync(t *testing.T) {
+	ext := NewExtState()
+	var out bytes.Buffer
+	p := &Processor{Out: &out, Mask: starMask, Ext: ext}
+
+	feedFE(t, ext, feParse("s_name", "select full_name"), feParse("s_sec", "select secret"), feSync())
+	feedBE(t, p, beReady())
+
+	// Bind+Describe(P)+Execute, sonra AYNI portalı s_sec'e yeniden Bind+Describe+Execute.
+	feedFE(t, ext,
+		feBind("", "s_name", nil), feDescribe('P', ""), feExecute(""),
+		feBind("", "s_sec", nil), feDescribe('P', ""), feExecute(""),
+		feSync())
+
+	feedBE(t, p,
+		buildRowDesc([]string{"full_name"}), buildDataRow([]string{"MehmetKaya1"}), beCommandComplete(),
+		buildRowDesc([]string{"secret"}), buildDataRow([]string{"aaaaa"}), beCommandComplete(), beReady())
+
+	got := out.String()
+	if !bytesContainsStr(got, "MehmetKaya1") {
+		t.Error("DESYNC: Describe(P) portal snapshot'ı yakalanmadı, full_name bozuldu")
+	}
+	if !bytesContainsStr(got, "*****") {
+		t.Error("secret maskelenmedi")
+	}
+}
+
+func bytesContainsStr(h, n string) bool { return bytes.Contains([]byte(h), []byte(n)) }
+
+// Y1: PIPELINE (çok-Sync). İki batch tek chunk'ta kuyruğa girer. İlk batch'in
+// ReadyForQuery'si TÜM kuyruğu silerse ikinci batch'in op'ları kaybolur -> onun
+// satırları degraded olur (ve PII sızabilir). Her RFQ yalnız kendi Sync'ine
+// kadar temizlemeli.
+func TestM1PipelineMultiSyncDesync(t *testing.T) {
+	ext := NewExtState()
+	var out bytes.Buffer
+	p := &Processor{Out: &out, Mask: starMask, Ext: ext, OnDegraded: func() {}}
+
+	feedFE(t, ext, feParse("s1", "select secret"), feDescribe('S', "s1"), feSync())
+	feedBE(t, p, buildRowDesc([]string{"secret"}), beReady())
+
+	// İKİ BATCH tek seferde (batch2, batch1'in yanıtı okunmadan gönderilir).
+	feedFE(t, ext,
+		feBind("", "s1", nil), feExecute(""), feSync(), // batch1
+		feBind("", "s1", nil), feExecute(""), feSync()) // batch2
+
+	// Sunucu batch1'i yanıtlar (RFQ dahil), SONRA batch2'yi.
+	feedBE(t, p, buildDataRow([]string{"aaaaa"}), beCommandComplete(), beReady())
+	out.Reset()
+	feedBE(t, p, buildDataRow([]string{"bbbbb"}), beCommandComplete(), beReady())
+
+	// batch2'nin satırı da maskelenMELİ (kuyruğu batch1'in RFQ'si silmemeli).
+	if !bytesContainsStr(out.String(), "*****") {
+		t.Error("Y1: batch1'in ReadyForQuery'si batch2'nin op'larını sildi -> batch2 maskelenmedi")
+	}
+}
+
+// Y1 varyantı: basit sorgu ('Q') pipeline'lı Execute'ların ÖNÜNE girerse, Q'nun
+// RFQ'si yalnız Q'yu temizlemeli, arkadaki Execute'u DEĞİL.
+func TestM1SimpleQueryBeforePipelinedExecute(t *testing.T) {
+	ext := NewExtState()
+	var out bytes.Buffer
+	p := &Processor{Out: &out, Mask: starMask, Ext: ext, OnDegraded: func() {}}
+
+	feedFE(t, ext, feParse("s1", "select secret"), feDescribe('S', "s1"), feSync())
+	feedBE(t, p, buildRowDesc([]string{"secret"}), beReady())
+
+	// Q + (Bind/Execute/Sync) tek chunk.
+	feedFE(t, ext, feQuery("select 1"),
+		feBind("", "s1", nil), feExecute(""), feSync())
+
+	// Q yanıtı (kendi RFQ'si) -> yalnız Q temizlenmeli.
+	feedBE(t, p, buildRowDesc([]string{"n"}), buildDataRow([]string{"1"}), beCommandComplete(), beReady())
+	out.Reset()
+	// Sonra extended batch yanıtı.
+	feedBE(t, p, buildDataRow([]string{"aaaaa"}), beCommandComplete(), beReady())
+
+	if !bytesContainsStr(out.String(), "*****") {
+		t.Error("Y1: Q'nun RFQ'si arkadaki pipelined Execute'u düşürdü -> maskelenmedi")
+	}
+}
+
+// Y2: DEGRADED + BINARY. Describe edilmeden binary bind edilen METİN tipli PII
+// kolonu, degraded modda değer-taramasıyla YİNE maskelenmeli (sessiz sızmamalı).
+func TestM1DegradedBinaryTextPIIStillMasked(t *testing.T) {
+	ext := NewExtState()
+	var out bytes.Buffer
+	degraded, failOpen := 0, 0
+	// Değer-taraması: geçerli TC'yi maskele (checksum'lı PII benzetimi).
+	tcMask := func(col, val string) (string, bool) {
+		if val == "10000000146" { // geçerli TC
+			return "100******46", true
+		}
+		return val, false
+	}
+	p := &Processor{Out: &out, Mask: tcMask, Ext: ext,
+		OnDegraded: func() { degraded++ }, OnFailOpen: func() { failOpen++ }}
+
+	// Describe YOK -> kolon bilinmiyor. Binary bind. Değer geçerli TC (metin byte'ları).
+	feedFE(t, ext, feParse("s1", "select x"), feBind("", "s1", []int16{1}), feExecute(""), feSync())
+	feedBE(t, p, buildDataRow([]string{"10000000146"}), beCommandComplete(), beReady())
+
+	if degraded == 0 {
+		t.Error("Y2: describe edilmemiş -> degraded beklenirdi")
+	}
+	if bytesContainsStr(out.String(), "10000000146") {
+		t.Error("Y2 SIZINTI: degraded+binary metin-PII değer-taramasıyla maskelenmeliydi")
+	}
+}
+
+// Y2: DEGRADED + BINARY + maskelenemeyen içerik -> SESSİZ geçmemeli, fail-open sinyali.
+func TestM1DegradedBinaryUnmaskableSignalsFailOpen(t *testing.T) {
+	ext := NewExtState()
+	var out bytes.Buffer
+	failOpen := 0
+	p := &Processor{Out: &out, Mask: starMask, Ext: ext,
+		OnDegraded: func() {}, OnFailOpen: func() { failOpen++ }}
+
+	// Describe yok, binary bind, içerik ham binary (PII değil, maskelenemez).
+	feedFE(t, ext, feParse("s1", "select x"), feBind("", "s1", []int16{1}), feExecute(""), feSync())
+	feedBE(t, p, buildDataRow([]string{"\x00\x01\x02\x03"}), beCommandComplete(), beReady())
+
+	if failOpen == 0 {
+		t.Error("Y2: degraded+binary maskelenemeyen hücre fail-open sinyali vermeliydi (sessiz sızma yok)")
+	}
+}
+
 // M1: bozuk/anlamsız istemci akışı izlemeyi bozmamalı — iletim sürmeli, panik olmamalı.
 func TestM1MalformedFrontendIsSafe(t *testing.T) {
 	ext := NewExtState()

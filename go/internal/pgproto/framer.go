@@ -206,6 +206,7 @@ func (p *Processor) ext(fn func(*ExtState)) {
 func (p *Processor) handleDataRow(body []byte) bool {
 	// Ext yoksa (veya basit sorgudaysak) son RowDescription yetkilidir.
 	cols, types, formats := p.lastCols, p.colTypes, p.lastFormats
+	unknownCols := false
 
 	if p.Ext != nil {
 		info := p.Ext.RowContext()
@@ -217,8 +218,8 @@ func (p *Processor) handleDataRow(body []byte) bool {
 				// Kolon bağlamı bilinmiyor: bayat kolon adına düşmek yanlış kolonu
 				// maskeleyebilir. Bunun yerine kolon adı BOŞ geçilir -> kolon-adı
 				// kuralları atlanır, checksum'lı PII (TC/kart/IBAN/e-posta) değer
-				// taramasıyla yine maskelenir. Degraded ama güvenli.
-				cols, types = nil, nil
+				// taramasıyla yine maskelenir. Degraded.
+				cols, types, unknownCols = nil, nil, true
 				if p.OnDegraded != nil {
 					p.OnDegraded()
 				}
@@ -226,7 +227,7 @@ func (p *Processor) handleDataRow(body []byte) bool {
 		}
 	}
 
-	return !p.maskDataRow(body, cols, types, formats)
+	return !p.maskDataRow(body, cols, types, formats, unknownCols)
 }
 
 // textLikeOIDs — BINARY formattaki kodlaması metin gösteriminin AYNISI olan
@@ -442,9 +443,13 @@ func ReadStartupUser(r io.Reader) (user string, raw []byte, ok bool, err error) 
 // RowDescription'dan, genişletilmiş protokolde Execute edilen portalın zincirinden.
 // Boş cols -> kolon adı bilinmiyor: yalnız değer taraması (checksum'lı PII).
 //
-// Dönüş skipped=true ise en az bir hücre binary kodlamalı ve metin-dışı tipteydi:
-// dokunulmadan geçirildi (C4) -> çağıran fail-open sinyali verir.
-func (p *Processor) maskDataRow(body []byte, cols []string, types []uint32, formats []int16) (skipped bool) {
+// unknownCols true ise (degraded, M1-a) kolon adları HİÇ bilinmiyor: binary
+// hücrelerde değer-taraması güvenlik ağı denenir; maskelenemeyen binary hücre
+// SESSİZCE geçmez, fail-open sinyali verir (Y2 — kural #5).
+//
+// Dönüş skipped=true ise en az bir hücre metin gibi maskelenemedi:
+// dokunulmadan geçirildi (C4/Y2) -> çağıran fail-open sinyali verir.
+func (p *Processor) maskDataRow(body []byte, cols []string, types []uint32, formats []int16, unknownCols bool) (skipped bool) {
 	if len(body) < 2 {
 		return false
 	}
@@ -479,12 +484,9 @@ func (p *Processor) maskDataRow(body []byte, cols []string, types []uint32, form
 		// kodlaması zaten string byte'larının kendisidir.
 		if !maskableAsText(formats, types, i) {
 			off += int(l)
+			sens := p.sensitiveCol(col)
 			switch {
-			case !p.sensitiveCol(col):
-				// PII kolonu değil -> maskelenecek bir şey yok. Sinyal VERME:
-				// aksi halde her binary `id` kolonu strict modda bağlantıyı düşürürdü.
-				vals = append(vals, "<binary>")
-			case i < len(types) && zeroableBinaryOIDs[types[i]]:
+			case sens && i < len(types) && zeroableBinaryOIDs[types[i]]:
 				// PII + sıfırlanabilir tip -> aynı byte genişliğinde sıfırla.
 				// Değer 0 olur: geçerli sayı, sızıntı yok (H2/M4 deseni).
 				for j := range cell {
@@ -492,9 +494,30 @@ func (p *Processor) maskDataRow(body []byte, cols []string, types []uint32, form
 				}
 				maskedCount++
 				vals = append(vals, "0")
-			default:
+			case sens:
 				// PII ama güvenle maskelenemez (numeric/uuid/jsonb...) -> sinyal.
 				skipped = true
+				vals = append(vals, "<binary>")
+			case unknownCols:
+				// Y2: kolon adı bilinmiyor (degraded) + binary. İçerik string PII
+				// OLABİLİR (varchar/text binary); değer-taraması dene. Maskeleyemezsek
+				// EMİN DEĞİLİZ -> sessiz geçme yerine fail-open sinyali (gözlemlenebilir).
+				var masked string
+				var ok bool
+				if p.Mask != nil {
+					masked, ok = p.Mask(col, string(cell))
+				}
+				if ok && len(masked) == len(cell) {
+					copy(cell, masked)
+					maskedCount++
+					vals = append(vals, string(cell))
+				} else {
+					skipped = true
+					vals = append(vals, "<binary>")
+				}
+			default:
+				// Kolon biliniyor ve PII değil -> maskelenecek bir şey yok. Sinyal
+				// VERME: aksi halde her binary `id` kolonu strict'te bağlantıyı düşürürdü.
 				vals = append(vals, "<binary>")
 			}
 			continue

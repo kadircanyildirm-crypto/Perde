@@ -8,7 +8,7 @@
 //! yerine izlenen durumdan çözülür (bkz. `extended.rs`).
 
 use crate::engine::Engine;
-use crate::extended::ExtState;
+use crate::extended::{ExtState, RowCtx};
 use std::sync::{Arc, Mutex};
 
 const MSG_ROW_DESCRIPTION: u8 = b'T';
@@ -100,6 +100,7 @@ fn mask_row(
     types: &[u32],
     formats: &[i16],
     engine: &Engine,
+    unknown_cols: bool,
 ) -> u64 {
     if body.len() < 2 {
         return 0;
@@ -137,8 +138,25 @@ fn mask_row(
                     // PII ama güvenle maskelenemez (numeric/uuid/jsonb...) -> sinyal.
                     skipped += 1;
                 }
+            } else if unknown_cols {
+                // Y2: kolon adı bilinmiyor (degraded) + binary. İçerik string PII
+                // OLABİLİR (varchar/text binary); değer-taraması dene. Maskeleyemezsek
+                // EMİN DEĞİLİZ -> sessiz geçme yerine sinyal (gözlemlenebilir).
+                let mut masked_ok = false;
+                if let Ok(v) = std::str::from_utf8(&body[off..off + l]) {
+                    let val = v.to_string();
+                    if let Some(m) = engine.mask(col, &val) {
+                        if m.len() == l {
+                            body[off..off + l].copy_from_slice(m.as_bytes());
+                            masked_ok = true;
+                        }
+                    }
+                }
+                if !masked_ok {
+                    skipped += 1;
+                }
             }
-            // PII değilse: maskelenecek bir şey yok -> dokunma, sinyal verme.
+            // Kolon biliniyor ve PII değil: maskelenecek yok -> dokunma, sinyal verme.
             off += l;
             continue;
         }
@@ -310,28 +328,41 @@ impl<'a> Processor<'a> {
     }
 
     fn handle_data_row(&mut self, body: &mut [u8]) {
-        // Ext yoksa (veya basit sorgudaysak) son RowDescription yetkilidir.
-        let ctx = self
+        // Ext DURUMU üç ayrı olabilir; karıştırmak sızıntı üretir (Bulgu 1):
+        //   - ext yok            -> son RowDescription yetkili (last_cols doğru)
+        //   - ext var + lock OK  -> RowContext'e göre çöz
+        //   - ext var + POISON   -> bayat last_cols'a ASLA düşme (M1 sızıntısı geri gelir);
+        //                           güvenli degraded (boş kolon + değer taraması)
+        // None = ext yok · Some(None) = poison · Some(Some) = çözülen bağlam.
+        let ctx: Option<Option<RowCtx>> = self
             .ext
             .as_ref()
-            .and_then(|e| e.lock().ok().map(|g| g.row_context()));
+            .map(|e| e.lock().ok().map(|g| g.row_context()));
 
         let skipped = match ctx {
+            // Ext yok: son RowDescription yetkili.
             None => mask_row(
                 body,
                 &self.last_cols,
                 &self.col_types,
                 &self.last_formats,
                 self.engine,
+                false,
             ),
-            Some(c) if c.use_last => mask_row(
+            // Poison: bayat veri KULLANMA -> güvenli degraded.
+            Some(None) => {
+                self.degraded += 1;
+                mask_row(body, &[], &[], &[], self.engine, true)
+            }
+            Some(Some(c)) if c.use_last => mask_row(
                 body,
                 &self.last_cols,
                 &self.col_types,
                 &self.last_formats,
                 self.engine,
+                false,
             ),
-            Some(c) => {
+            Some(Some(c)) => {
                 // M1: kolonlar ve format, Execute edilen portalın Bind/Describe
                 // zincirinden gelir — bir önceki sorgunun bayat bilgisinden DEĞİL.
                 let empty: [i16; 0] = [];
@@ -340,14 +371,14 @@ impl<'a> Processor<'a> {
                     None => &empty,
                 };
                 match &c.stmt {
-                    Some(si) => mask_row(body, &si.cols, &si.types, formats, self.engine),
+                    Some(si) => mask_row(body, &si.cols, &si.types, formats, self.engine, false),
                     None => {
                         // Kolon bağlamı bilinmiyor: bayat kolon adına düşmek yanlış
-                        // kolonu maskeleyebilir. Kolon adı BOŞ geçilir -> kolon-adı
-                        // kuralları atlanır, checksum'lı PII değer taramasıyla yine
-                        // maskelenir. Degraded ama güvenli.
+                        // kolonu maskeleyebilir. Kolon adı BOŞ geçilir; kolon-adı
+                        // kuralları atlanır. Binary hücrelerde de değer-taraması denenir,
+                        // maskelenemezse sinyal verilir (Y2). Degraded.
                         self.degraded += 1;
-                        mask_row(body, &[], &[], formats, self.engine)
+                        mask_row(body, &[], &[], formats, self.engine, true)
                     }
                 }
             }

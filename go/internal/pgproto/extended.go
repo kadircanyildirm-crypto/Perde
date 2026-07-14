@@ -55,11 +55,22 @@ const (
 	opDescribeStmt                 // 'D'+'S' — yanıt RowDescription; FORMAT kodları yanıltıcı (hep text)
 	opDescribePortal               // 'D'+'P' — yanıt RowDescription; format kodları gerçek
 	opExecute                      // 'E' — yanıt DataRow*
+	opSync                         // 'S' — Sync sınırı: bir ReadyForQuery TÜKETİR (pipeline)
 )
+
+// isBoundary: bu op bir ReadyForQuery ('Z') üreten sınır mı? Simple query ('Q')
+// ve Sync ('S') her biri KENDİ RFQ'sini üretir. Pipeline'da (Y1) bir RFQ yalnız
+// KENDİ sınırına kadarki op'ları temizlemeli — tüm kuyruğu DEĞİL.
+func (o opKind) isBoundary() bool { return o == opQuery || o == opSync }
 
 type pendingOp struct {
 	kind opKind
 	name string // describe: statement/portal adı · execute: portal adı
+	// portal: opExecute/opDescribePortal için, isteğin GÖNDERİLDİĞİ ANDAKİ portal
+	// anlık görüntüsü (immutable pointer). İsimle (`e.portals[name]`) sonradan
+	// çözmek YANLIŞTIR: unnamed portal ("") pipelining ile yeniden Bind edilirse
+	// map güncellenir ve bu isteğin satırları YANLIŞ portalı görür (desync).
+	portal *portalInfo
 }
 
 type stmtInfo struct {
@@ -176,6 +187,8 @@ func (e *ExtState) onFrontend(typ byte, body []byte) {
 	switch typ {
 	case 'Q': // basit sorgu: sunucu RowDescription gönderir (yetkili)
 		e.push(pendingOp{kind: opQuery})
+	case 'S': // Sync: pipeline'da bir sonraki ReadyForQuery'nin sınırı (Y1)
+		e.push(pendingOp{kind: opSync})
 	case 'P': // Parse: stmtAdı\0 sorgu\0 ...  -> aynı adın eski kolonları geçersiz
 		if name, _, ok := cstr(body); ok {
 			delete(e.stmts, name)
@@ -193,11 +206,14 @@ func (e *ExtState) onFrontend(typ byte, body []byte) {
 		if body[0] == 'S' {
 			e.push(pendingOp{kind: opDescribeStmt, name: name})
 		} else {
-			e.push(pendingOp{kind: opDescribePortal, name: name})
+			// Portal snapshot'ı ŞİMDİ yakalanır (sonraki Bind reuse'una karşı).
+			e.push(pendingOp{kind: opDescribePortal, name: name, portal: e.portals[name]})
 		}
 	case 'E': // Execute: portalAdı\0 maxRows(4)
 		if name, _, ok := cstr(body); ok {
-			e.push(pendingOp{kind: opExecute, name: name})
+			// Portal snapshot'ı ŞİMDİ yakalanır: unnamed portal ("") pipelining ile
+			// yeniden Bind edilirse bu Execute yine DOĞRU portalı görür (desync yok).
+			e.push(pendingOp{kind: opExecute, name: name, portal: e.portals[name]})
 		}
 	case 'C': // Close: ('S'|'P') ad\0
 		if len(body) < 1 {
@@ -307,8 +323,8 @@ func (e *ExtState) NoteRowDescription(cols []string, types []uint32) (formatAuth
 		return false // format kodları yanıltıcı
 	case opDescribePortal:
 		e.pending = e.pending[1:]
-		if po := e.portals[op.name]; po != nil {
-			e.cache(po.stmt, cols, types)
+		if op.portal != nil { // Describe anındaki snapshot (reuse'a karşı)
+			e.cache(op.portal.stmt, cols, types)
 		}
 		return true // portal bind edilmiş: formatlar gerçek
 	default: // beklenmeyen sıra: kuyruğu bozma, yetkili say
@@ -344,13 +360,27 @@ func (e *ExtState) NoteExecuteDone() {
 	}
 }
 
-// NoteReadyForQuery: 'Z' — Sync sınırı. Sağlam yeniden senkronizasyon noktası:
-// hata (ErrorResponse) sonrası sunucu Sync'e kadar mesajları atar, bu yüzden
-// kuyruk tamamen temizlenir. Durum makinesi böylece kendini onarır.
+// NoteReadyForQuery: 'Z' — bir yanıt bloğunun sonu. Kuyruğun BAŞINDAN itibaren
+// İLK sınıra (opQuery veya opSync) KADAR ve o sınır DAHİL temizler (Y1).
+//
+// Neden tüm kuyruğu değil: pipeline modunda (libpq PQpipeline, node-postgres...)
+// birden çok batch tek seferde kuyruğa girer. İlk batch'in RFQ'si tüm kuyruğu
+// silerse SONRAKİ batch'lerin op'ları kaybolur -> onların DataRow'ları degraded
+// olur (ve binary formatta sızabilir). Her RFQ yalnız kendi sınırını tüketmeli.
+//
+// Hata (ErrorResponse) sonrası da doğru: sunucu bir sonraki Sync'e kadar atar ve
+// tek RFQ döner; o Sync sınırına kadar olan op'lar temizlenir, kendini onarır.
+// Sınır bulunamazsa (desync) tüm kuyruk temizlenir (güvenli fallback).
 func (e *ExtState) NoteReadyForQuery() {
 	e.mu.Lock()
-	e.pending = nil
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	for i := range e.pending {
+		if e.pending[i].kind.isBoundary() {
+			e.pending = e.pending[i+1:]
+			return
+		}
+	}
+	e.pending = nil // sınır yok -> güvenli fallback
 }
 
 // RowContext o an gelen DataRow'un bağlamını çözer.
@@ -365,7 +395,7 @@ func (e *ExtState) RowContext() RowInfo {
 	case opQuery:
 		return RowInfo{UseLast: true, Exact: true}
 	case opExecute:
-		po := e.portals[op.name]
+		po := op.portal // Execute anındaki snapshot (isimle ÇÖZMEZ — reuse'a karşı)
 		if po == nil {
 			return RowInfo{} // portal bilinmiyor (Bind kaçtı) -> degraded
 		}

@@ -215,3 +215,41 @@ func FuzzFeed(f *testing.F) {
 		_ = p.Flush()
 	})
 }
+
+// FuzzScanFrontend M1 istemci→DB izleyicisini fuzz'lar. Bu YÖN SALDIRGAN
+// KONTROLÜNDEDİR (client'tan gelir); onBind'daki offset/çarpım aritmetiği ve
+// cstr taramaları hiçbir girdide panik atmamalı, sonsuz döngüye girmemeli.
+func FuzzScanFrontend(f *testing.F) {
+	// Tohum: geçerli Parse/Bind/Describe/Execute dizileri + patolojik uzunluklar.
+	f.Add([]byte{'P', 0, 0, 0, 8, 's', 0, 'q', 0}) // eksik gövde
+	f.Add([]byte{'B', 0, 0, 0, 6, 'p', 0})         // eksik Bind
+	f.Add([]byte{'D', 0, 0, 0, 6, 'S', 'x', 0})
+	f.Add([]byte{'E', 0, 0, 0, 9, 'p', 0, 0, 0, 0})
+	f.Add([]byte{'B', 0xff, 0xff, 0xff, 0xff}) // dev uzunluk
+	f.Fuzz(func(t *testing.T, data []byte) {
+		e := NewExtState()
+		consumed := e.scanFrontend(data) // panik/sonsuz döngü atmamalı
+		if consumed < 0 || consumed > len(data) {
+			t.Fatalf("scanFrontend geçersiz tüketim döndürdü: %d (len=%d)", consumed, len(data))
+		}
+		// Çözümleyiciler de panik atmamalı.
+		_ = e.RowContext()
+		e.NoteReadyForQuery()
+	})
+}
+
+// FuzzFeedWithExt M1 izleme AÇIKKEN backend akışını fuzz'lar — handleDataRow'un
+// Ext yolu (RowContext + kolon-bazında format) da panik-güvenli olmalı.
+func FuzzFeedWithExt(f *testing.F) {
+	f.Add(append(buildRowDesc([]string{"secret"}), buildDataRow([]string{"hello"})...))
+	f.Add([]byte{'D', 0, 0, 0, 8, 0, 1, 0xff, 0xff, 0xff, 0xff})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var out bytes.Buffer
+		ext := NewExtState()
+		// İzleyiciye de aynı byte'ları besle (gerçekçi: iki yön de bozuk olabilir).
+		_ = ext.scanFrontend(data)
+		p := &Processor{Out: &out, Mask: starMask, Ext: ext, OnDegraded: func() {}, OnFailOpen: func() {}}
+		_ = p.Feed(data)
+		_ = p.Flush()
+	})
+}

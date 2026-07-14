@@ -497,3 +497,240 @@ fn m1_malformed_frontend_is_safe() {
         "anlamsız akış tüketilip izleme bırakılmalı"
     );
 }
+
+fn fe_close(kind: u8, name: &str) -> Vec<u8> {
+    let mut b = vec![kind];
+    b.extend_from_slice(name.as_bytes());
+    b.push(0);
+    frame(b'C', &b)
+}
+
+/// DESYNC: unnamed portal ("") pipelining ile yeniden Bind edilirse, ilk Execute
+/// portalı İSİMLE çözerse ikinci portalın kolonlarını görür → yanlış maskeleme.
+/// Çözüm: Execute op'una Bind anındaki portal snapshot'ı gömülür.
+#[test]
+fn m1_unnamed_portal_pipeline_desync() {
+    let engine = Engine::new();
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+    let mut p = Processor::new(&engine).with_ext(ext.clone());
+    feed_fe(&ext, &[fe_startup()]);
+
+    feed_fe(
+        &ext,
+        &[
+            fe_parse("s_name", "select full_name"),
+            fe_describe(b'S', "s_name"),
+            fe_parse("s_tc", "select tc_kimlik"),
+            fe_describe(b'S', "s_tc"),
+            fe_sync(),
+        ],
+    );
+    feed_be(
+        &mut p,
+        &[
+            be_row_desc(&["full_name"], &[OID_TEXT], 0),
+            be_row_desc(&["tc_kimlik"], &[OID_BPCHAR], 0),
+            be_ready(),
+        ],
+    );
+
+    // PIPELINING: iki Bind+Execute AYNI unnamed portal, arada Sync YOK.
+    feed_fe(
+        &ext,
+        &[
+            fe_bind("", "s_name", &[]),
+            fe_execute(""),
+            fe_bind("", "s_tc", &[]),
+            fe_execute(""),
+            fe_sync(),
+        ],
+    );
+    let out = feed_be(
+        &mut p,
+        &[
+            be_data_row(&[b"MehmetKaya1"]),
+            be_cmd_complete(),
+            be_data_row(&[b"29292929292"]),
+            be_cmd_complete(),
+            be_ready(),
+        ],
+    );
+    assert!(
+        contains(&out, b"MehmetKaya1"),
+        "DESYNC: ilk Execute'un full_name'i bozuldu (unnamed portal üzerine yazıldı)"
+    );
+    assert!(
+        !contains(&out, b"29292929292"),
+        "ikinci Execute'un tc_kimlik'i maskelenmedi"
+    );
+}
+
+/// Y1: PIPELINE (çok-Sync). İki batch tek chunk'ta kuyruğa girer. İlk batch'in
+/// ReadyForQuery'si TÜM kuyruğu silerse ikinci batch'in op'ları kaybolur → sızıntı.
+#[test]
+fn m1_pipeline_multi_sync_desync() {
+    let engine = Engine::new();
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+    let mut p = Processor::new(&engine).with_ext(ext.clone());
+    feed_fe(&ext, &[fe_startup()]);
+
+    feed_fe(
+        &ext,
+        &[
+            fe_parse("s1", "select tc_kimlik"),
+            fe_describe(b'S', "s1"),
+            fe_sync(),
+        ],
+    );
+    feed_be(
+        &mut p,
+        &[be_row_desc(&["tc_kimlik"], &[OID_BPCHAR], 0), be_ready()],
+    );
+
+    // İKİ BATCH tek seferde.
+    feed_fe(
+        &ext,
+        &[
+            fe_bind("", "s1", &[]),
+            fe_execute(""),
+            fe_sync(), // batch1
+            fe_bind("", "s1", &[]),
+            fe_execute(""),
+            fe_sync(), // batch2
+        ],
+    );
+
+    feed_be(
+        &mut p,
+        &[
+            be_data_row(&[b"29292929292"]),
+            be_cmd_complete(),
+            be_ready(),
+        ],
+    );
+    let out = feed_be(
+        &mut p,
+        &[
+            be_data_row(&[b"38383838383"]),
+            be_cmd_complete(),
+            be_ready(),
+        ],
+    );
+
+    // batch2'nin satırı da maskelenMELİ.
+    assert!(
+        !contains(&out, b"38383838383"),
+        "Y1: batch1'in RFQ'si batch2'nin op'larını sildi → batch2 sızdı"
+    );
+}
+
+/// Y2: DEGRADED + BINARY. Describe edilmeden binary bind edilen METİN tipli PII
+/// kolonu, degraded modda değer-taramasıyla YİNE maskelenmeli (sessiz sızmamalı).
+#[test]
+fn m1_degraded_binary_text_pii_still_masked() {
+    let engine = Engine::new();
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+    let mut p = Processor::new(&engine).with_ext(ext.clone());
+    feed_fe(&ext, &[fe_startup()]);
+
+    // Describe YOK -> kolon bilinmiyor. Binary bind. Değer geçerli TC (metin byte'ları).
+    feed_fe(
+        &ext,
+        &[
+            fe_parse("s1", "select x"),
+            fe_bind("", "s1", &[1]),
+            fe_execute(""),
+            fe_sync(),
+        ],
+    );
+    let out = feed_be(
+        &mut p,
+        &[
+            be_data_row(&[b"10000000146"]),
+            be_cmd_complete(),
+            be_ready(),
+        ],
+    );
+
+    assert!(
+        p.degraded > 0,
+        "Y2: describe edilmemiş -> degraded beklenirdi"
+    );
+    assert!(
+        !contains(&out, b"10000000146"),
+        "Y2 SIZINTI: degraded+binary metin-PII değer-taramasıyla maskelenmeliydi"
+    );
+}
+
+/// Y2: DEGRADED + BINARY + maskelenemeyen içerik -> SESSİZ geçmemeli (fail_open sayacı).
+#[test]
+fn m1_degraded_binary_unmaskable_signals_fail_open() {
+    let engine = Engine::new();
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+    let mut p = Processor::new(&engine).with_ext(ext.clone());
+    feed_fe(&ext, &[fe_startup()]);
+
+    feed_fe(
+        &ext,
+        &[
+            fe_parse("s1", "select x"),
+            fe_bind("", "s1", &[1]),
+            fe_execute(""),
+            fe_sync(),
+        ],
+    );
+    let out = feed_be(
+        &mut p,
+        &[
+            be_data_row(&[&[0u8, 1, 2, 3]]),
+            be_cmd_complete(),
+            be_ready(),
+        ],
+    );
+    let _ = out;
+    assert!(
+        p.fail_open > 0,
+        "Y2: degraded+binary maskelenemeyen hücre fail_open sinyali vermeliydi"
+    );
+}
+
+/// Close('S') statement önbelleğini geçersizleştirir; bayat kolon kullanılmamalı.
+#[test]
+fn m1_close_invalidates_cache() {
+    let engine = Engine::new();
+    let ext = Arc::new(Mutex::new(ExtState::new()));
+    let mut p = Processor::new(&engine).with_ext(ext.clone());
+    feed_fe(&ext, &[fe_startup()]);
+
+    feed_fe(
+        &ext,
+        &[
+            fe_parse("s1", "select tc_kimlik"),
+            fe_describe(b'S', "s1"),
+            fe_sync(),
+        ],
+    );
+    feed_be(
+        &mut p,
+        &[be_row_desc(&["tc_kimlik"], &[OID_BPCHAR], 0), be_ready()],
+    );
+
+    feed_fe(&ext, &[fe_close(b'S', "s1"), fe_sync()]);
+    feed_be(&mut p, &[frame(b'3', &[]), be_ready()]); // CloseComplete
+
+    // s1 kapandı: kolonları bilinmemeli -> degraded.
+    feed_fe(&ext, &[fe_bind("", "s1", &[]), fe_execute(""), fe_sync()]);
+    let before = p.degraded;
+    feed_be(
+        &mut p,
+        &[
+            be_data_row(&[b"29292929292"]),
+            be_cmd_complete(),
+            be_ready(),
+        ],
+    );
+    assert!(
+        p.degraded > before,
+        "Close('S') sonrası önbellek geçersizleşmeli (bayat kolon kullanılmamalı)"
+    );
+}

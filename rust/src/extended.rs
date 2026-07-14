@@ -54,11 +54,27 @@ enum OpKind {
     DescribePortal,
     /// 'E' — yanıt DataRow*.
     Execute,
+    /// 'S' — Sync sınırı: bir ReadyForQuery TÜKETİR (pipeline, Y1).
+    Sync,
+}
+
+impl OpKind {
+    /// Bu op bir ReadyForQuery ('Z') üreten sınır mı? Query ('Q') ve Sync ('S')
+    /// her biri KENDİ RFQ'sini üretir; pipeline'da bir RFQ yalnız kendi sınırına
+    /// kadarki op'ları temizlemeli — tüm kuyruğu DEĞİL (Y1).
+    fn is_boundary(self) -> bool {
+        matches!(self, OpKind::Query | OpKind::Sync)
+    }
 }
 
 struct PendingOp {
     kind: OpKind,
     name: String,
+    /// opExecute/opDescribePortal için, isteğin GÖNDERİLDİĞİ ANDAKİ portal anlık
+    /// görüntüsü. İsimle sonradan çözmek YANLIŞTIR: unnamed portal ("") pipelining
+    /// ile yeniden Bind edilirse map güncellenir ve bu istek YANLIŞ portalı görür
+    /// (desync). Arc immutable olduğundan snapshot güvenlidir.
+    portal: Option<Arc<PortalInfo>>,
 }
 
 /// Bir statement'ın sonuç şekli (Describe yanıtından önbelleklenir).
@@ -186,7 +202,9 @@ impl ExtState {
     fn on_frontend(&mut self, typ: u8, body: &[u8]) {
         match typ {
             // Basit sorgu: sunucu RowDescription gönderir (yetkili).
-            b'Q' => self.push(OpKind::Query, String::new()),
+            b'Q' => self.push(OpKind::Query, String::new(), None),
+            // Sync: pipeline'da bir sonraki ReadyForQuery'nin sınırı (Y1).
+            b'S' => self.push(OpKind::Sync, String::new(), None),
             // Parse: stmtAdı\0 sorgu\0 ... -> aynı adın eski kolonları geçersiz.
             b'P' => {
                 if let Some((name, _)) = cstr(body) {
@@ -200,18 +218,22 @@ impl ExtState {
                     return;
                 }
                 if let Some((name, _)) = cstr(&body[1..]) {
-                    let kind = if body[0] == b'S' {
-                        OpKind::DescribeStmt
+                    if body[0] == b'S' {
+                        self.push(OpKind::DescribeStmt, name, None);
                     } else {
-                        OpKind::DescribePortal
-                    };
-                    self.push(kind, name);
+                        // Portal snapshot'ı ŞİMDİ yakalanır (reuse'a karşı).
+                        let snap = self.portals.get(&name).cloned();
+                        self.push(OpKind::DescribePortal, name, snap);
+                    }
                 }
             }
             // Execute: portalAdı\0 maxRows(4)
             b'E' => {
                 if let Some((name, _)) = cstr(body) {
-                    self.push(OpKind::Execute, name);
+                    // Portal snapshot'ı ŞİMDİ yakalanır: unnamed portal ("")
+                    // yeniden Bind edilirse bu Execute yine DOĞRU portalı görür.
+                    let snap = self.portals.get(&name).cloned();
+                    self.push(OpKind::Execute, name, snap);
                 }
             }
             // Close: ('S'|'P') ad\0
@@ -231,12 +253,12 @@ impl ExtState {
         }
     }
 
-    fn push(&mut self, kind: OpKind, name: String) {
+    fn push(&mut self, kind: OpKind, name: String, portal: Option<Arc<PortalInfo>>) {
         if self.pending.len() >= MAX_PENDING {
             self.pending.clear(); // anlamsız birikme -> izlemeyi sıfırla
             return;
         }
-        self.pending.push_back(PendingOp { kind, name });
+        self.pending.push_back(PendingOp { kind, name, portal });
     }
 
     /// Bind gövdesi:
@@ -323,16 +345,16 @@ impl ExtState {
                 false // format kodları yanıltıcı
             }
             OpKind::DescribePortal => {
-                let name = op.name.clone();
+                // Describe anındaki snapshot (reuse'a karşı) — güncel map DEĞİL.
+                let stmt = op.portal.as_ref().map(|po| po.stmt.clone());
                 self.pending.pop_front();
-                if let Some(po) = self.portals.get(&name) {
-                    let stmt = po.stmt.clone();
+                if let Some(stmt) = stmt {
                     self.cache(stmt, cols, types);
                 }
                 true // portal bind edilmiş: formatlar gerçek
             }
-            // Beklenmeyen sıra: kuyruğu bozma, yetkili say.
-            OpKind::Execute => true,
+            // Beklenmeyen sıra (Execute/Sync): kuyruğu bozma, yetkili say.
+            OpKind::Execute | OpKind::Sync => true,
         }
     }
 
@@ -368,11 +390,19 @@ impl ExtState {
         }
     }
 
-    /// 'Z' (ReadyForQuery) — Sync sınırı. Sağlam yeniden senkronizasyon noktası:
-    /// hata sonrası sunucu Sync'e kadar mesajları atar, bu yüzden kuyruk tamamen
-    /// temizlenir. Durum makinesi böylece kendini onarır.
+    /// 'Z' (ReadyForQuery) — bir yanıt bloğunun sonu. Kuyruğun BAŞINDAN itibaren
+    /// İLK sınıra (Query veya Sync) KADAR ve o sınır DAHİL temizler (Y1).
+    ///
+    /// Neden tüm kuyruğu değil: pipeline modunda birden çok batch tek seferde
+    /// kuyruğa girer; ilk batch'in RFQ'si tüm kuyruğu silerse sonraki batch'lerin
+    /// op'ları kaybolur -> onların DataRow'ları degraded olur (binary'de sızabilir).
+    /// Sınır bulunamazsa (desync) tüm kuyruk temizlenir (güvenli fallback).
     pub fn note_ready_for_query(&mut self) {
-        self.pending.clear();
+        if let Some(i) = self.pending.iter().position(|op| op.kind.is_boundary()) {
+            self.pending.drain(..=i);
+        } else {
+            self.pending.clear();
+        }
     }
 
     /// O an gelen DataRow'un bağlamını çözer.
@@ -387,14 +417,15 @@ impl ExtState {
                 portal: None,
             },
             OpKind::Execute => {
-                let Some(po) = self.portals.get(&op.name) else {
+                // Execute anındaki snapshot (isimle ÇÖZMEZ — reuse'a karşı).
+                let Some(po) = op.portal.clone() else {
                     return RowCtx::degraded(); // portal bilinmiyor (Bind kaçtı)
                 };
                 RowCtx {
                     use_last: false,
                     // None -> Describe hiç yapılmamış: yalnız değer taraması.
                     stmt: self.stmts.get(&po.stmt).cloned(),
-                    portal: Some(po.clone()),
+                    portal: Some(po),
                 }
             }
             _ => RowCtx::degraded(),
