@@ -83,7 +83,14 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
 - [x] **Hardening:** panic kurtarma + upstream dial timeout + **graceful shutdown** (SIGINT/SIGTERM) + **/healthz**.
 - [x] **MySQL prepared/binary** sorguları bozulmadan çalışır (açık Prepare ile uçtan uca doğrulandı; string PII değer-taramasıyla maskelenir, veri bütünlüğü korunur).
 - [x] **Containerization + dağıtım:** `Dockerfile` (distroless/nonroot) + `docker compose up -d proxy` (container'da çalışır, sidecar) + **CI** (`.github/workflows/ci.yml`).
-- [ ] (İleri) Binary yolda telefon + kolon-adı garantili maskeleme · SQL Server (TDS) adaptörü · bare-metal Linux benchmark.
+- [x] **Binary yolda kolon-adı garantili maskeleme (PostgreSQL):** istemci tarafı
+      genişletilmiş sorgu izleme (`pgproto.ExtState` — Parse/Bind/Describe/Execute).
+      Önbellekli prepared statement'ta bayat RowDescription sorunu (M1) kapatıldı;
+      format kararı artık kolon bazında + tip-farkında. Uçtan uca doğrulandı
+      (`faz_m1`): eski kodda `full_name` "Meh******ya" olarak **bozuluyordu**.
+- [ ] (İleri) **M1'in Rust veri düzlemine portlanması + §7 ölçümünün yenilenmesi**
+      (parite ve karşılaştırmanın adilliği için — bkz. RAPOR §7 geçerlilik notu)
+      · SQL Server (TDS) adaptörü · bare-metal Linux benchmark.
 
 ---
 

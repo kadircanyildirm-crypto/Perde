@@ -160,10 +160,18 @@ Projenin başlıca özgün yönü, aynı mimarinin iki dilde gerçeklenmesidir:
 - **Go:** Referans/tam ürün — PostgreSQL + MySQL adaptörleri, çekirdek motor,
   konfig, testler. Goroutine tabanlı eşzamanlılık.
 - **Rust:** Veri düzlemi portu — PostgreSQL adaptörü + motor (saf `std`, `tokio`
-  async). Go ile **birebir aynı çıktı** (parite doğrulandı).
+  async). Basit sorgu (simple query) yolunda Go ile **birebir aynı çıktı**
+  (parite doğrulandı).
 
 İki gerçekleme, FFI olmadan, ayrı ve temiz kod tabanları olarak tutulmuştur;
 böylece adil bir performans karşılaştırması mümkün olur.
+
+**Parite sınırı (Denetim #17 sonrası):** M1 düzeltmesi — genişletilmiş sorgu
+protokolünde istemci tarafı `Parse/Bind/Describe/Execute` izleme — yalnız Go'da
+gerçeklenmiştir. Rust veri düzlemi hâlâ son RowDescription'a dayanır. Dolayısıyla
+**önbellekli prepared statement senaryosunda iki uygulama artık aynı çıktıyı
+üretmez** ve §7'deki ölçüm eşit iş yapmayan iki uygulamayı karşılaştırır (bkz.
+§7 geçerlilik notu).
 
 ---
 
@@ -193,6 +201,17 @@ Go'dan ~%24 daha yüksek throughput ve ~%15 daha iyi p99 kuyruk gecikmesi sağla
 **Bellek/CPU:** Yük altında Rust ~2.7× daha az bellek (RSS ~5.8 MB vs ~15.7 MB;
 Rust'ın belleği neredeyse sabit, Go'nunki GC yığınıyla büyür) ve ~2.2× daha az
 CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
+
+> **Geçerlilik notu (Denetim #17).** Yukarıdaki sayılar M1 düzeltmesinden **önce**
+> ölçülmüştür ve bu düzeltme karşılaştırmanın simetrisini bozar: Go artık
+> istemci→DB yönünü de parse eder (genişletilmiş sorgu izleme), Rust ise etmez.
+> Yani Go **daha fazla iş yaparak daha doğru** sonuç üretmekte, Rust ise daha az
+> iş yaparak önbellekli prepared statement'larda **yanlış** sonuç verebilmektedir.
+> Bu haliyle tablo, "eşit işlevsellikte dil karşılaştırması" olarak okunmamalıdır.
+> Sayıların bilimsel iddia olarak korunması için iki seçenek vardır: (a) M1'in
+> Rust'a portlanıp ölçümün yenilenmesi (tercih edilen), (b) ölçümün açıkça
+> "yalnız basit sorgu yolu, M1 öncesi Go" olarak sınırlandırılması. Bu, raporun
+> başlıca katkısını (§7) doğrudan etkileyen **açık bir iştir**.
 
 ---
 
@@ -247,13 +266,15 @@ kullanılabilirliğini düşürmemesini sağlar.
   e-posta) bu satırlarda da değer-taramasıyla maskelenir; ayrıca client komutları
   izlenerek binary sonuç setleri algılanabilir (`WatchClient`+`BinaryNext`, güvenlik
   ağı, birim testli). Her durumda **veri bütünlüğü korunur** (aynı-uzunlukta maske).
-  **Denetim düzeltmesi (C4):** pgproto artık RowDescription'daki **format kodunu**
-  okur; bir sonuç seti binary ise DataRow metin gibi maskelenmez — `strict` modda
-  **fail-closed** (iletmeden kapat), aksi halde fail-open + `OnFailOpen` sinyali
-  (gözlemlenebilir). Böylece binary değerlerin sessizce sızması/yanlışlıkla
-  bozulması engellenir. MySQL binary yolunda ise sayısal (int/bigint) PII
-  kolonları artık **sıfırlanarak** maskelenir (aynı byte genişliği, değer 0 →
-  geçerli sayı; H2/M4, bkz. §9.1).
+  **Denetim düzeltmesi (C4 → Denetim #17):** format kararı artık **kolon bazında
+  ve tip-farkındadır** ve yetkili kaynağı `Bind` mesajının sonuç format
+  kodlarıdır. (İlk C4 düzeltmesi yalnız RowDescription'ın format kodunu okuyordu;
+  `Describe('S')` yanıtında bu kod **her zaman 0** olduğundan kontrol gerçek
+  sürücülerde hiç tetiklenmiyordu — bkz. §9.1, C4-a.) Metin tipli kolonlar binary
+  formatta da maskelenir; sayısal PII kolonları **sıfırlanır** (aynı byte genişliği,
+  değer 0 → geçerli sayı); güvenle maskelenemeyen tiplerde (numeric/uuid/jsonb)
+  değere dokunulmaz, fail-open sinyali verilir ve `strict` modda bağlantı kapatılır.
+  Aynı sıfırlama deseni MySQL binary yolunda da uygulanır (H2/M4, bkz. §9.1).
 - **Gömülü DB'ler:** SQLite gibi ağ katmanı olmayan DB'ler kapsam dışıdır.
 - **Ölçüm ortamı:** Docker Desktop (Windows) yüksek taban gecikmesi getirir;
   mutlak sayılar gerçek bir Linux sunucuda çok daha düşük olur — **göreli**
@@ -308,6 +329,42 @@ belgelenen bulguların büyük kısmı ikinci turda kod + regresyon testiyle kap
 | H1 | Rust MySQL/Mongo önünde sessiz sızıntı | PG-dışı `VK_PROTO`'da **başlamayı reddeder** (fail-closed) |
 | L4/L5/L7 | Bayat binaryNext · 4096 kolon sınırı · Mongo metrik 0 | EXECUTE-dışı komut bayrağı sıfırlar · 65536 · `OnMask` sayacı |
 
+**Üçüncü düzeltme turu (Denetim #17) — bayat RowDescription (M1).** İlk iki turda
+"gelecek iş" olarak bırakılan M1, kod + regresyon testi + uçtan uca doğrulamayla
+kapatılmıştır. Bulgunun **teorik değil gerçek** olduğu, gerçek bir sürücüyle
+(`tokio-postgres`) ve gerçek PostgreSQL 16 ile kanıtlanmıştır:
+
+```
+        Eski davranış                    Düzeltilmiş
+full_name = "Meh******ya"   →   full_name = "Mehmet Kaya"
+   (PII OLMAYAN veri bozuldu)        (bütünlük korundu)
+```
+
+Sürücüler bir statement'ı bir kez `Parse`+`Describe` edip önbelleğe alır; sonraki
+çalıştırmalar yalnız `Bind`+`Execute`'tur ve sunucu **RowDescription göndermez**.
+Proxy "en son gördüğü" tanıma dayandığında, bir önceki sorgunun kolon adlarını
+uygular. Kolon kuralları değeri **doğrulamadan** maskelediğinden (`tc_kimlik`
+kuralı → her değeri maskeler), PII olmayan `full_name` bozulmuştur. Ters yönde
+ise önbellekli bir PII kolonu maskesiz kalabilir.
+
+| Kod | Sorun | Düzeltme |
+|-----|-------|----------|
+| M1 | Önbellekli prepared statement → bayat kolon adları (yanlış kolon maskelenir / PII kaçar) | `pgproto.ExtState`: istemci tarafı `Parse/Bind/Describe/Execute` izleyicisi; kolonlar statement adına önbelleklenir, Execute edilen **portal zincirinden** çözülür |
+| M1-a | Çözülemeyen kolon bağlamında bayat veriye düşme | Bayat veri **kullanılmaz**; kolon adı boş geçilir → kolon-adı kuralları atlanır, checksum'lı PII değer taramasıyla yine maskelenir (*degraded*, `verikalkani_degraded_rows_total`) |
+| C4-a | **C4'ün kör noktası:** `Describe('S')` yanıtındaki format kodları **her zaman 0'dır** (gerçek format `Bind`'da belirlenir) → C4 kontrolü gerçek sürücülerde hiç tetiklenmiyordu | Yetkili kaynak `Bind`'ın sonuç format kodları; karar artık **kolon bazında** |
+| H2/M4-pg | Binary yolda sayısal PII kolonu sessizce sızıyor (MySQL'de kapatılmıştı, PG'de açıktı) | Sıfırlanabilir tamsayı tiplerinde hücre **sıfırlanır** (aynı genişlik, değer 0) |
+
+Format kararı artık **kolon bazında ve tip-farkındadır** — bu, "tümü-veya-hiç"
+yaklaşımının hem sızıntı hem gereksiz bağlantı kesme sorununu çözer:
+
+| Hücre | Karar |
+|-------|-------|
+| text | normal maskele |
+| binary + **metin** tipi (varchar/text/char/name/json/xml) | **maskele** — bu tiplerin binary kodlaması string byte'larının aynısıdır |
+| binary + sayısal + **PII kolonu** | **sıfırla** (aynı genişlik, geçerli sayı) |
+| binary + sayısal + PII değil | dokunma, **sinyal verme** (aksi halde her binary `id` kolonu `strict` modda bağlantıyı düşürürdü) |
+| binary + güvenle maskelenemeyen tip (numeric/uuid/jsonb) + PII | dokunma + fail-open sinyali (`strict` → kapat) |
+
 Ek olarak, önceden %0 kapsamlı güvenlik-kritik yollar (`ReadStartupUser`, PREPARE
 akışı, Mongo kind-1, sayısal binary, checksum, TLS reload) için regresyon testleri
 yazılmış; tüm kod tabanı `gofmt`/`cargo fmt` ile standartlaştırılmış, CI `-race` +
@@ -315,11 +372,17 @@ yazılmış; tüm kod tabanı `gofmt`/`cargo fmt` ile standartlaştırılmış, 
 
 **Kalan bilinen sınırlar (gerçek gelecek iş).**
 
-- **PG genişletilmiş sorgu — bayat RowDescription (M1):** önbellekli prepared
-  statement yeniden Execute edildiğinde sunucu RowDescription göndermez; yalnız
-  kolon-adına dayanan telefon maskesi ve sayısal-tip bayrağı bir önceki sorgudan
-  kalabilir. Checksum'lı türler (TC/kart/IBAN/e-posta) değer-taramasıyla yine
-  yakalanır. Tam çözüm istemci-tarafı Bind/Describe izlemesi gerektirir.
+- **Rust veri düzlemi M1 paritesi:** M1 düzeltmesi **Go tarafında**dır. Rust
+  veri düzlemi hâlâ yalnız son RowDescription'a dayanır (`last_cols`), yani
+  önbellekli prepared statement'larda aynı bayat-kolon davranışını gösterir.
+  Rust'ın kapsamı karşılaştırmalı ölçüm (hot path) olduğundan bu bilinçli bir
+  boşluktur; ayrıca §6/§7'deki karşılaştırmanın artık **eşit iş yapmayan** iki
+  uygulamayı ölçtüğü unutulmamalıdır (bkz. §7 ölçüm notu).
+- **PG genişletilmiş sorgu — istemci-tarafı Describe zorunluluğu:** kolon adları
+  ancak sürücü en az bir kez `Describe` ederse öğrenilebilir (gerçek sürücülerin
+  tümü hazırlık anında bunu yapar). Hiç `Describe` etmeyen bir istemcide kolon-adı
+  kuralları atlanır; checksum'lı PII değer taramasıyla yakalanmaya devam eder
+  (*degraded* mod, sayaçla gözlenir).
 - **Proxy→DB TLS: MySQL/Mongo (M11):** upstream şifreleme yalnız PostgreSQL'de.
   MySQL/Mongo için protokole özgü upstream-TLS müzakeresi + TLS'li DB ile
   entegrasyon testi gerekir.
@@ -343,10 +406,12 @@ Bu rapor kapsamında ek olarak şunlar da gerçeklenmiştir: TLS-terminating mod
 üçüncü adaptör PoC'si (MongoDB, BSON), eşzamanlı throughput + p99 ve bellek/CPU
 profili, YAML konfig + rol-tabanlı maskeleme, canlı web izleme paneli.
 
-**Gelecek çalışmalar:** MySQL prepared-statement (COM_STMT_EXECUTE) binary satır
-formatı desteği; SQL Server (TDS) adaptörü; sertifika döndürme ve proxy→DB
-şifrelemesi; yüksek erişilebilirlik/dağıtık dağıtım; ML tabanlı bağlamsal PII
-tespiti; bare-metal Linux üzerinde performans ölçümü.
+**Gelecek çalışmalar:** M1 (genişletilmiş sorgu izleme) düzeltmesinin Rust veri
+düzlemine portlanması ve §7 ölçümünün eşit işlevsellikle yenilenmesi (bkz. §7
+geçerlilik notu — raporun başlıca katkısını etkileyen öncelikli iş); proxy→DB
+şifrelemesinin MySQL/Mongo'ya genişletilmesi (M11); MySQL >16MB çok-paketli satır
+(L3); SQL Server (TDS) adaptörü; yüksek erişilebilirlik/dağıtık dağıtım; ML tabanlı
+bağlamsal PII tespiti; bare-metal Linux üzerinde performans ölçümü.
 
 ---
 
