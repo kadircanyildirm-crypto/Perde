@@ -166,12 +166,19 @@ Projenin başlıca özgün yönü, aynı mimarinin iki dilde gerçeklenmesidir:
 İki gerçekleme, FFI olmadan, ayrı ve temiz kod tabanları olarak tutulmuştur;
 böylece adil bir performans karşılaştırması mümkün olur.
 
-**Parite sınırı (Denetim #17 sonrası):** M1 düzeltmesi — genişletilmiş sorgu
-protokolünde istemci tarafı `Parse/Bind/Describe/Execute` izleme — yalnız Go'da
-gerçeklenmiştir. Rust veri düzlemi hâlâ son RowDescription'a dayanır. Dolayısıyla
-**önbellekli prepared statement senaryosunda iki uygulama artık aynı çıktıyı
-üretmez** ve §7'deki ölçüm eşit iş yapmayan iki uygulamayı karşılaştırır (bkz.
-§7 geçerlilik notu).
+**Parite (Denetim #18 sonrası):** M1 düzeltmesi — genişletilmiş sorgu protokolünde
+istemci tarafı `Parse/Bind/Describe/Execute` izleme — **her iki dilde de**
+gerçeklenmiştir (`internal/pgproto/extended.go` ↔ `rust/src/extended.rs`).
+Önbellekli prepared statement senaryosu dahil parite korunur; §7 ölçümü eşit iş
+yapan iki uygulamayı karşılaştırır.
+
+Rust portu sırasında, yalnız uçtan uca testin yakalayabildiği bir hata çıkmıştır:
+PostgreSQL **StartupMessage'ın tip byte'ı yoktur**. Go'da bu mesajı `ReadStartupUser`
+izleyiciden önce tüketirken, Rust proxy'sinde böyle bir aşama olmadığından izleyici
+ilk mesajı tipli sanıp çerçevelemeyi kalıcı olarak kaydırıyor, izleme sürekli
+*degraded* moda düşüyor ve `tc_kimlik` sızıyordu. Birim testleri bunu kaçırmıştı
+(sentetik akışta startup mesajı yoktu); `faz1_test` uçtan uca yakaladı. Regresyon
+testi eklenmiştir (`m1_startup_message_is_skipped`, SSLRequest varyantıyla birlikte).
 
 ---
 
@@ -202,16 +209,39 @@ Go'dan ~%24 daha yüksek throughput ve ~%15 daha iyi p99 kuyruk gecikmesi sağla
 Rust'ın belleği neredeyse sabit, Go'nunki GC yığınıyla büyür) ve ~2.2× daha az
 CPU süresi kullanır. (Ayrıntı: `benchmarks/results.md`.)
 
-> **Geçerlilik notu (Denetim #17).** Yukarıdaki sayılar M1 düzeltmesinden **önce**
-> ölçülmüştür ve bu düzeltme karşılaştırmanın simetrisini bozar: Go artık
-> istemci→DB yönünü de parse eder (genişletilmiş sorgu izleme), Rust ise etmez.
-> Yani Go **daha fazla iş yaparak daha doğru** sonuç üretmekte, Rust ise daha az
-> iş yaparak önbellekli prepared statement'larda **yanlış** sonuç verebilmektedir.
-> Bu haliyle tablo, "eşit işlevsellikte dil karşılaştırması" olarak okunmamalıdır.
-> Sayıların bilimsel iddia olarak korunması için iki seçenek vardır: (a) M1'in
-> Rust'a portlanıp ölçümün yenilenmesi (tercih edilen), (b) ölçümün açıkça
-> "yalnız basit sorgu yolu, M1 öncesi Go" olarak sınırlandırılması. Bu, raporun
-> başlıca katkısını (§7) doğrudan etkileyen **açık bir iştir**.
+### 7.1 M1 sonrası yeniden ölçüm (eşit işlevsellik)
+
+Yukarıdaki sayılar M1 düzeltmesinden **öncedir**. M1, her iki proxy'ye de
+istemci→DB yönünü parse etme işi eklediğinden (genişletilmiş sorgu izleme), Rust
+portu tamamlandıktan (Denetim #18) sonra ölçüm **eşit işlevsellikle** yenilenmiştir.
+İlgisiz container'lar ölçüm süresince durdurulmuştur (öncesinde ~%76 CPU rekabeti
+ölçümü geçersiz kılıyordu).
+
+**Uygulama simetrisi düzeltmesi:** İlk yeniden ölçümde Go'nun izleyicisi okuma
+başına tampon tahsis ediyor, Rust'ınki kapasiteyi koruyordu — Go'yu haksız yere
+cezalandıran bir asimetri. Go yerinde sıkıştırmaya çevrildikten **sonra** ölçüldü.
+
+**16 bağlantı × 400 sorgu (6 koşu, medyan) — birincil sonuç:**
+
+| Senaryo | qps | p50 | p99 | Ek yük (p50) |
+|---|---:|---:|---:|---:|
+| Doğrudan DB | ~4089 | ~3366 µs | ~7152 µs | — |
+| Go proxy | ~2348 | ~6075 µs | ~12730 µs | +~2709 µs |
+| Rust proxy | ~3004 | ~4580 µs | ~8906 µs | +~1214 µs |
+
+Rust, Go'dan **~%28 daha yüksek throughput**, **~%30 daha iyi p99** ve **~2.2×
+daha az gecikme ek yükü** sağlar. M1 her iki dili de benzer oranda yavaşlatmıştır
+(Go ~%20, Rust ~%17): düzeltmenin bedeli dile özgü değildir ve **oranlar
+korunmuştur** — bulgu artık eşit işlevsellikle geçerlidir.
+
+> **Dürüstlük notu — tek bağlantı senaryosu bu makinede güvenilir değildir.**
+> Koşular arası gürültü, Go/Rust farkından büyüktür; bazı koşularda proxy doğrudan
+> DB'den "hızlı" çıkmıştır (Go 598 vs doğrudan 587 qps) ki bu fiziksel olarak
+> imkânsızdır. Sebep: senaryo **gecikme sınırlıdır** ve Docker Desktop'ın VM/ağ
+> katmanı proxy'nin CPU işinin yanında baskındır. Bu nedenle Go/Rust ayrımı için
+> **16-bağlantılı (CPU-sınırlı)** senaryo esas alınmıştır; §7'nin başındaki M1
+> öncesi tek-bağlantı farkı (~%23) da aynı temkinle okunmalıdır. (Ayrıntı ve ham
+> koşular: `benchmarks/results.md`.)
 
 ---
 
@@ -372,12 +402,6 @@ yazılmış; tüm kod tabanı `gofmt`/`cargo fmt` ile standartlaştırılmış, 
 
 **Kalan bilinen sınırlar (gerçek gelecek iş).**
 
-- **Rust veri düzlemi M1 paritesi:** M1 düzeltmesi **Go tarafında**dır. Rust
-  veri düzlemi hâlâ yalnız son RowDescription'a dayanır (`last_cols`), yani
-  önbellekli prepared statement'larda aynı bayat-kolon davranışını gösterir.
-  Rust'ın kapsamı karşılaştırmalı ölçüm (hot path) olduğundan bu bilinçli bir
-  boşluktur; ayrıca §6/§7'deki karşılaştırmanın artık **eşit iş yapmayan** iki
-  uygulamayı ölçtüğü unutulmamalıdır (bkz. §7 ölçüm notu).
 - **PG genişletilmiş sorgu — istemci-tarafı Describe zorunluluğu:** kolon adları
   ancak sürücü en az bir kez `Describe` ederse öğrenilebilir (gerçek sürücülerin
   tümü hazırlık anında bunu yapar). Hiç `Describe` etmeyen bir istemcide kolon-adı
@@ -406,12 +430,12 @@ Bu rapor kapsamında ek olarak şunlar da gerçeklenmiştir: TLS-terminating mod
 üçüncü adaptör PoC'si (MongoDB, BSON), eşzamanlı throughput + p99 ve bellek/CPU
 profili, YAML konfig + rol-tabanlı maskeleme, canlı web izleme paneli.
 
-**Gelecek çalışmalar:** M1 (genişletilmiş sorgu izleme) düzeltmesinin Rust veri
-düzlemine portlanması ve §7 ölçümünün eşit işlevsellikle yenilenmesi (bkz. §7
-geçerlilik notu — raporun başlıca katkısını etkileyen öncelikli iş); proxy→DB
-şifrelemesinin MySQL/Mongo'ya genişletilmesi (M11); MySQL >16MB çok-paketli satır
-(L3); SQL Server (TDS) adaptörü; yüksek erişilebilirlik/dağıtık dağıtım; ML tabanlı
-bağlamsal PII tespiti; bare-metal Linux üzerinde performans ölçümü.
+**Gelecek çalışmalar:** proxy→DB şifrelemesinin MySQL/Mongo'ya genişletilmesi (M11);
+MySQL >16MB çok-paketli satır (L3); SQL Server (TDS) adaptörü; yüksek
+erişilebilirlik/dağıtık dağıtım; ML tabanlı bağlamsal PII tespiti; **bare-metal
+Linux üzerinde performans ölçümü** — §7.1'de görüldüğü gibi Docker Desktop'ın VM
+katmanı gecikme-sınırlı senaryoyu ölçülemez kılmaktadır, bu yüzden bu artık
+yalnızca "daha iyi sayılar" değil, **metodolojik bir gereklilik**tir.
 
 ---
 

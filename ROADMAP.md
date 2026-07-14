@@ -88,9 +88,13 @@ Aynı mimari iki dilde uygulanır, kafa kafaya benchmark'lanır. **FFI yok** —
       Önbellekli prepared statement'ta bayat RowDescription sorunu (M1) kapatıldı;
       format kararı artık kolon bazında + tip-farkında. Uçtan uca doğrulandı
       (`faz_m1`): eski kodda `full_name` "Meh******ya" olarak **bozuluyordu**.
-- [ ] (İleri) **M1'in Rust veri düzlemine portlanması + §7 ölçümünün yenilenmesi**
-      (parite ve karşılaştırmanın adilliği için — bkz. RAPOR §7 geçerlilik notu)
-      · SQL Server (TDS) adaptörü · bare-metal Linux benchmark.
+- [x] **M1 Rust veri düzlemine portlandı + benchmark yenilendi** (`rust/src/extended.rs`).
+      Parite geri kazanıldı; §7.1 artık eşit işlevsellikte ölçüm: 16 bağlantıda Rust
+      ~%28 daha yüksek throughput, ~%30 daha iyi p99. M1 iki dili de benzer oranda
+      yavaşlattı (Go ~%20, Rust ~%17) → oranlar korundu.
+- [ ] (İleri) SQL Server (TDS) adaptörü · **bare-metal Linux benchmark** (Docker
+      Desktop VM katmanı tek-bağlantı senaryosunu ölçülemez kılıyor — metodolojik
+      gereklilik, bkz. RAPOR §7.1) · upstream TLS MySQL/Mongo (M11).
 
 ---
 
